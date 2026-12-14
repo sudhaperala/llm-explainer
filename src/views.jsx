@@ -123,6 +123,9 @@ export function ChancesView({ run, speed, cfg, focus: f, setSpot, autoSpot }) {
       <SoFar run={run} focus={f} setSpot={setSpot} autoSpot={autoSpot} />
       <div className="brow head"><div /><div>after temperature {run.temp} (used for the pick)</div><div /><div className="raw">raw</div></div>
       <div className="bars">{top.map((t, i) => <div className="brow" key={i}><div className="lab"><Tok text={t.text} /></div><Bar q={t.q} delay={i * 0.05} /><div className="pct">{pct(t.q)}</div><div className="raw">{pct(t.raw)}{t.id === picked ? <span className="tag"> ✓</span> : ''}</div></div>)}</div>
+      {(() => { const w = f.top.find(t => t.id === picked); return w && picked !== top[0].id
+        ? <p className="note" style={{ color: 'var(--amber)' }}>The model wrote <b>"{shown(w.text).trim()}"</b> ({pct(w.q)}) here, not the most likely <b>"{shown(top[0].text).trim()}"</b> ({pct(top[0].q)}). That is not a mistake: the next word is drawn like a lottery, weighted by these chances, so a less likely word sometimes wins (step 5). It is why the same question can get different answers.</p>
+        : null; })()}
       <p className="note"><b>Raw</b> is the model's own chance. The <b>temperature</b> then reshapes it: below 1 the top token gets even more of the share, above 1 the chances even out. All the other {(cfg.vocab - 8).toLocaleString()} tokens share the remaining <b>{pct(rest)}</b>. ✓ marks the token the model actually wrote here.</p>
       <p className="note" style={{ fontSize: 13, color: 'var(--muted)' }}>These are the real chances of the 8-bit (compressed) model running in your browser. The full-size model gives somewhat different numbers, especially where it is unsure.</p>
     </div>

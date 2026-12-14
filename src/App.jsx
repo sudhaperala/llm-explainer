@@ -35,7 +35,7 @@ function say(step, run, cfg) {
 
 // Which answer word steps 4 and 5 open on: a word the answer adds (not already in the question, not a small word like "the"),
 // and among those the one where the model had the most real choice. Falls back to the least-sure spot.
-const SMALL = new Set('the a an is are was were be been of to in on at for and or but it its this that these those with as by from your you i we they he she their there here what which who how why when can will would should could do does did not no yes so if then than also more most very just about into over some any all each one my me our us'.split(' '));
+const SMALL = new Set('the a an is are was were be been of to in on at for and or but it its this that these those with as by from your you i we they he she their there here what which who how why when can will would should could do does did not no yes so if then than also more most very just about into over some any all each one my me our us certainly sure absolutely indeed definitely course great good well hello hi okay ok here thanks thank happy glad help assist question answer let'.split(' '));
 function lev(a, b) {
   const d = Array.from({ length: b.length + 1 }, (_, j) => j);
   for (let i = 1; i <= a.length; i++) { let prev = d[0]; d[0] = i; for (let j = 1; j <= b.length; j++) { const t = d[j]; d[j] = Math.min(d[j] + 1, d[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = t; } }
