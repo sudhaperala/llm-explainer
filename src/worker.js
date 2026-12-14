@@ -11,6 +11,8 @@ const Q_MAX = 14; // question tokens shown in the "inside" views
 
 let tok = null, model = null, imEnd = 2, eos = 2;
 let cur = 0; // the newest run id; older runs stop as soon as they notice
+let shared = null; // set by the page when multi-core is on: the page writes the newest run id here, so a running answer can stop at once
+const latest = () => (shared ? Atomics.load(shared, 0) : cur);
 let chain = Promise.resolve(); // one job at a time on the model
 
 const send = (m, t) => self.postMessage(m, t || []);
@@ -70,11 +72,11 @@ function focusPacket(runId, index, lg, temp, soFar) {
 }
 
 async function run({ runId, question, temp }) {
-  if (!model || runId !== cur) return;
+  if (!model || runId !== latest()) return;
   const pre = enc(`<|im_start|>system\n${SYSTEM}<|im_end|>\n<|im_start|>user\n`), qIds = enc(question), post = enc(`<|im_end|>\n<|im_start|>assistant\n`);
   const prompt = [...pre, ...qIds, ...post], qStart = pre.length, n = Math.min(qIds.length, Q_MAX);
   const f = await forward(prompt, true);
-  if (runId !== cur) return;
+  if (runId !== latest()) return;
   send({ type: 'prompt', runId, system: SYSTEM, promptLen: prompt.length, qTokens: qIds.map(id => ({ id, text: piece(id) })), ...insideSummary(f.keys, qStart, n) });
   const first = Float32Array.from(row(f, f.L - 1));
   { const [m, t] = focusPacket(runId, 0, first, temp, ''); send(m, t); }
@@ -85,7 +87,7 @@ async function run({ runId, question, temp }) {
   class Watch extends LogitsProcessor {
     _call(_ids, logits) {
       const d = logits.data;
-      if (runId !== cur || stopped) { d.fill(-Infinity); d[eos] = 0; return logits; }
+      if (runId !== latest() || stopped) { d.fill(-Infinity); d[eos] = 0; return logits; }
       const lg = Float32Array.from(d);
       for (const g of gen) { const v = lg[g.id]; lg[g.id] = v > 0 ? v / 1.15 : v * 1.15; } // mild repetition penalty
       const p = softmaxT(lg, temp), id = choose(p, temp, r()), i = gen.length, end = id === imEnd || id === eos;
@@ -100,7 +102,7 @@ async function run({ runId, question, temp }) {
     }
   }
   await model.generate({ input_ids: T(prompt), attention_mask: T(prompt.map(() => 1)), max_new_tokens: MAX_NEW, do_sample: false, repetition_penalty: 1.0, logits_processor: [new Watch()] });
-  if (runId !== cur) return;
+  if (runId !== latest()) return;
   send({ type: 'done', runId, secs: (performance.now() - t0) / 1000 });
 
   // What matters: leave each word out in turn and measure how much less likely the model's own answer becomes.
@@ -114,8 +116,9 @@ async function run({ runId, question, temp }) {
   const words = [];
   qIds.forEach((id, i) => { const t = piece(id); if (!words.length || /^\s/.test(t)) words.push({ text: t.trim(), idx: [i] }); else { words[words.length - 1].text += t; words[words.length - 1].idx.push(i); } });
   const base = await score(qIds), out = [];
+  const pause = () => new Promise(r => setTimeout(r, 0)); // lets a newer question get through
   for (const w of words.filter(w => w.text).slice(0, 14)) {
-    if (runId !== cur) return;
+    await pause(); if (runId !== latest()) return;
     const d = base - await score(qIds.filter((_, i) => !w.idx.includes(i)));
     out.push({ text: w.text, drop: Math.max(0, d) });
   }
@@ -125,6 +128,7 @@ async function run({ runId, question, temp }) {
 }
 
 self.onmessage = ({ data }) => {
+  if (data.type === 'shared') { shared = new Int32Array(data.buffer); return; }
   if (data.type === 'load') { cur++; chain = chain.then(() => load(data.modelId)); }
   if (data.type === 'run') { cur = data.runId; chain = chain.then(() => run(data)).catch(err => send({ type: 'runError', runId: data.runId, message: String(err?.message || err) })); }
 };

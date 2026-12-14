@@ -52,22 +52,41 @@ export default function App() {
   const lastQ = useRef(PRESETS[0]), tempRef = useRef(temp);
   tempRef.current = temp;
 
+  // With multi-core on, the page and the worker share one number: the newest question. A running answer sees it change and stops at once.
+  const flag = useRef(typeof SharedArrayBuffer !== 'undefined' && self.crossOriginIsolated ? new Int32Array(new SharedArrayBuffer(4)) : null);
+  const busyRef = useRef(false), modelRef = useRef(modelKey);
+  modelRef.current = modelKey;
+
   const startRun = useCallback((question, keepStep) => {
     question = (question || '').trim(); if (!question || !worker.current) return;
     const id = ++runSeq.current; lastQ.current = question;
     setQ(question); setSel(-1); if (keepStep === undefined) { setStepRaw(0); setPlaying(false); }
     setRun({ id, question, temp: tempRef.current, gen: [], done: false });
+    if (!flag.current && busyRef.current) { // no shared number (e.g. Safari): restart the worker so the old answer stops; it reloads the model from the browser cache
+      makeWorker.current(); return;
+    }
+    busyRef.current = true;
+    if (flag.current) Atomics.store(flag.current, 0, id);
     worker.current.postMessage({ type: 'run', runId: id, question, temp: tempRef.current });
   }, []);
 
-  // the model worker: one per page; switching models reloads inside it
+  // the model worker; switching models reloads inside it
+  const makeWorker = useRef(null);
   useEffect(() => {
-    const w = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
-    worker.current = w;
+    makeWorker.current = () => {
+      worker.current?.terminate(); busyRef.current = false;
+      const w = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+      worker.current = w;
+      if (flag.current) w.postMessage({ type: 'shared', buffer: flag.current.buffer });
+      w.onmessage = onMsg;
+      setStatus({ state: 'loading', text: 'Loading the model…', pct: 0 }); window.__ready = false;
+      w.postMessage({ type: 'load', modelId: MODELS[modelRef.current].id });
+    };
     const upd = (id, f) => setRun(r => (r && r.id === id ? f(r) : r));
-    w.onmessage = ({ data: m }) => {
+    const onMsg = ({ data: m }) => {
+      if (m.type === 'done' || m.type === 'imp' || m.type === 'runError') { if (m.type !== 'done') busyRef.current = false; }
       if (m.type === 'progress') setStatus({ state: 'loading', text: `Downloading the model… ${(m.loaded / 1e6).toFixed(0)} of ${(m.total / 1e6).toFixed(0)} MB`, pct: 100 * m.loaded / m.total });
-      else if (m.type === 'ready') { setCfg(m.cfg); setLayer(0); setStatus({ state: 'ready', text: 'Model ready, running on your computer', pct: 100 }); window.__ready = true; startRun(lastQ.current, 0); }
+      else if (m.type === 'ready') { setCfg(m.cfg); setLayer(0); setStatus({ state: 'ready', text: `Model ready, running on your computer${flag.current ? ` (${Math.min(4, Math.ceil((navigator.hardwareConcurrency || 2) / 2))} cores)` : ''}`, pct: 100 }); window.__ready = true; startRun(lastQ.current, 0); }
       else if (m.type === 'error') { setStatus({ state: 'error', text: 'The model could not load: ' + m.message }); window.__error = m.message; }
       else if (m.type === 'prompt') upd(m.runId, r => ({ ...r, prompt: m, inside: { heat: m.heat, tower: m.tower } }));
       else if (m.type === 'focus') upd(m.runId, r => ({ ...r, focus: m }));
@@ -76,13 +95,13 @@ export default function App() {
       else if (m.type === 'imp') upd(m.runId, r => ({ ...r, imp: m.imp }));
       else if (m.type === 'runError') upd(m.runId, r => ({ ...r, done: true, error: m.message, imp: r.imp || [] }));
     };
-    return () => w.terminate();
+    makeWorker.current();
+    return () => worker.current?.terminate();
   }, [startRun]);
-  useEffect(() => {
-    if (!worker.current) return;
-    window.__ready = false; setCfg(null); setRun(null);
-    setStatus({ state: 'loading', text: 'Loading the model…', pct: 0 });
-    worker.current.postMessage({ type: 'load', modelId: MODELS[modelKey].id });
+  const firstModel = useRef(true);
+  useEffect(() => { // switching model: a fresh worker loads the other one
+    if (firstModel.current) { firstModel.current = false; return; }
+    setCfg(null); setRun(null); makeWorker.current();
   }, [modelKey]);
 
   const ok = !!run?.prompt;
