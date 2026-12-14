@@ -1,0 +1,518 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How an LLM Answers</title>
+<meta name="description" content="Type a question and watch a real language model answer it, one word piece at a time, in your browser.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Ccircle cx=%2716%27 cy=%2716%27 r=%2714%27 fill=%27%237c9cff%27/%3E%3Ccircle cx=%2716%27 cy=%2716%27 r=%276%27 fill=%27%230d0b1f%27/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg: #0d0b1f; --panel: #16132e; --panel-2: #1f1b3d; --line: #2e2953; --line-2: #463f78;
+  --text: #f4f2ff; --text-2: #cfcaf0; --muted: #9d97c4;
+  --brand: #7c9cff; --brand-2: #b3c4ff; --violet: #b18cff; --violet-2: #d4bfff;
+  --cyan: #5fd8f2; --green: #3fd39b; --amber: #f2b740; --pink: #ff6fa8;
+  --font: 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', Arial, sans-serif;
+  --mono: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--font); font-size: 17px; }
+body { min-height: 100vh; display: flex; flex-direction: column; }
+button, input { font: inherit; color: inherit; }
+a { color: var(--brand-2); }
+header { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; padding: 16px 24px; border-bottom: 1px solid var(--line); }
+header h1 { margin: 0; font-size: 24px; font-weight: 800; }
+header h1 span { color: var(--brand); }
+#status { margin-left: auto; display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--text-2); background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 7px 14px; }
+#status .bar { width: 120px; height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
+#status .bar i { display: block; height: 100%; width: 0; background: var(--brand); transition: width .2s; }
+#status.ready .bar { display: none; }
+#status .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--amber); }
+#status.ready .dot { background: var(--green); }
+#status.error .dot { background: var(--pink); }
+
+#ask { padding: 16px 24px 8px; display: flex; flex-direction: column; gap: 10px; }
+#askRow { display: flex; gap: 10px; }
+#q { flex: 1; min-width: 0; background: var(--panel); border: 1px solid var(--line-2); border-radius: 12px; padding: 12px 16px; font-size: 18px; }
+#q:focus { outline: 2px solid var(--brand); outline-offset: 1px; }
+#run { background: var(--brand); color: #0d0b1f; border: 0; border-radius: 12px; padding: 0 22px; font-weight: 800; cursor: pointer; }
+#run:disabled { opacity: .4; cursor: default; }
+#presets { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+#presets .lbl { font-size: 13px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin-right: 4px; }
+.preset { background: var(--panel-2); border: 1px solid var(--line); border-radius: 999px; padding: 6px 14px; font-size: 15px; color: var(--text-2); cursor: pointer; }
+.preset:hover { border-color: var(--brand); color: var(--text); }
+
+main { flex: 1; display: grid; grid-template-columns: 250px minmax(0, 1fr) 330px; gap: 0; min-height: 0; }
+#rail { padding: 18px 16px 18px 24px; display: flex; flex-direction: column; gap: 0; }
+.stepbtn { position: relative; text-align: left; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; cursor: pointer; }
+.stepbtn b { display: block; font-size: 15px; }
+.stepbtn small { display: block; font-size: 13px; color: var(--muted); margin-top: 2px; }
+.stepbtn.done { border-color: var(--line-2); }
+.stepbtn.on { background: var(--text); color: #0d0b1f; border-color: var(--text); }
+.stepbtn.on small { color: #3a3560; }
+.arrow { height: 18px; display: flex; justify-content: center; color: var(--line-2); font-size: 14px; line-height: 18px; }
+.loopnote { margin-top: 12px; font-size: 13px; color: var(--muted); line-height: 1.45; }
+.loopnote b { color: var(--cyan); }
+
+#stage { padding: 18px 20px; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+#caption { font-size: 22px; font-weight: 800; line-height: 1.3; }
+#counter { font-size: 14px; color: var(--muted); font-weight: 700; }
+#view { position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 22px; min-height: 460px; overflow: hidden; }
+#view .empty { color: var(--muted); font-size: 18px; line-height: 1.6; }
+.fade { animation: fade .45s ease both; }
+@keyframes fade { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+
+.tmpl { font-family: var(--mono); font-size: 15px; line-height: 1.7; white-space: pre-wrap; word-break: break-word; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+.tmpl .sp { color: var(--amber); }
+.tmpl .sys { color: var(--muted); }
+.tmpl .usr { color: var(--text); background: #7c9cff26; border-radius: 4px; padding: 1px 3px; }
+.legend { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 14px; font-size: 14px; color: var(--text-2); }
+.legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+
+.toks { display: flex; flex-wrap: wrap; gap: 8px; }
+.tok { display: inline-flex; flex-direction: column; align-items: center; gap: 2px; background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 10px; padding: 7px 10px 5px; min-width: 44px; }
+.tok .t { font-family: var(--mono); font-size: 16px; white-space: pre; }
+.tok .id { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.tok .t .space { color: var(--cyan); }
+.note { font-size: 15px; color: var(--text-2); line-height: 1.55; margin: 14px 0 0; }
+.note b { color: var(--text); }
+.h { font-size: 13px; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); margin: 0 0 10px; }
+
+.heat { display: grid; gap: 3px; align-items: center; }
+.heat .rl { font-family: var(--mono); font-size: 14px; color: var(--text-2); text-align: right; padding-right: 8px; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.heat .c { height: 22px; border-radius: 3px; }
+.seg { display: inline-flex; gap: 4px; padding: 4px; background: var(--bg); border: 1px solid var(--line-2); border-radius: 10px; }
+.seg button { background: transparent; border: 0; border-radius: 7px; padding: 6px 12px; font-size: 14px; font-weight: 700; color: var(--text-2); cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--text); color: #0d0b1f; }
+
+#imp { position: relative; }
+#imp .words { display: flex; flex-wrap: wrap; gap: 10px 8px; align-items: flex-end; padding-top: 130px; position: relative; z-index: 1; }
+#imp .w { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+#imp .w span.chip { background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 10px; padding: 8px 12px; font-weight: 700; }
+#imp .w.top span.chip { border-color: var(--violet); border-width: 2px; }
+#imp .w em { font-style: normal; font-size: 14px; font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums; }
+#imp .w.top em { color: var(--violet-2); }
+#imp .ans span.chip { border-color: var(--green); border-style: solid; border-width: 2px; color: var(--green); }
+#imp svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+
+.bars { display: flex; flex-direction: column; gap: 8px; }
+.brow { display: grid; grid-template-columns: 150px 1fr 64px 70px; align-items: center; gap: 10px; }
+.brow .lab { font-family: var(--mono); font-size: 16px; text-align: right; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.brow .track { height: 30px; background: var(--bg); border-radius: 7px; overflow: hidden; }
+.brow .fill { height: 100%; background: var(--brand); border-radius: 7px; width: 0; transition: width .6s ease; }
+.brow .pct { font-weight: 800; font-variant-numeric: tabular-nums; }
+.brow .tag { font-size: 13px; font-weight: 800; color: var(--green); }
+.brow.dim .fill { background: #7c9cff55; }
+.brow.dim .lab, .brow.dim .pct { color: var(--muted); }
+.brow.pick .fill { background: var(--green); }
+
+.answer { line-height: 2.3; font-size: 18px; }
+.atok { font-family: var(--mono); font-size: 16px; padding: 3px 0; border-radius: 5px; border-bottom: 3px solid transparent; cursor: pointer; white-space: pre-wrap; }
+.atok:hover, .atok.sel { outline: 2px solid var(--text); }
+.alt { margin-top: 18px; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+.scale { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); margin-top: 12px; }
+.scale i { display: inline-block; width: 90px; height: 10px; border-radius: 5px; background: linear-gradient(90deg, #3fd39b, #f2b740, #ff6fa8); }
+
+aside { background: var(--panel); border-left: 1px solid var(--line); padding: 18px 18px 24px; display: flex; flex-direction: column; gap: 18px; }
+.transport { display: grid; grid-template-columns: 54px 1fr 54px; gap: 8px; }
+.transport-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.ctl { background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 12px; height: 50px; font-weight: 800; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px; }
+.ctl.primary { background: var(--brand); border-color: var(--brand); color: #0d0b1f; }
+.ctl:disabled { opacity: .35; cursor: default; }
+.ctl svg { width: 20px; height: 20px; }
+.slider { display: grid; grid-template-columns: 1fr auto; gap: 6px 10px; align-items: center; font-size: 14px; font-weight: 700; color: var(--text-2); }
+.slider input { grid-column: 1 / -1; width: 100%; accent-color: var(--brand); }
+.slider output { color: var(--text); font-variant-numeric: tabular-nums; }
+.slider small { grid-column: 1 / -1; font-weight: 400; color: var(--muted); line-height: 1.4; }
+#stats { background: var(--panel-2); border: 1px solid var(--line); border-radius: 12px; padding: 4px 14px; }
+.kv { display: flex; justify-content: space-between; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 14px; color: var(--text-2); }
+.kv:last-child { border-bottom: 0; }
+.kv b { color: var(--text); font-variant-numeric: tabular-nums; text-align: right; }
+#say { background: var(--panel-2); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; font-size: 15px; line-height: 1.6; color: var(--text-2); }
+#say p { margin: 0; }
+#bg { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: -1; pointer-events: none; }
+header, #ask, aside, #view { backdrop-filter: blur(2px); }
+.tok { animation: pop .5s cubic-bezier(.2,1.6,.4,1) both; }
+@keyframes pop { from { opacity: 0; transform: translateY(-26px) scale(.6); } to { opacity: 1; transform: none; } }
+.atok.new { animation: glow 1.1s ease both; }
+@keyframes glow { 0% { opacity: 0; background: #ffffff55; box-shadow: 0 0 18px #b3c4ff; } 60% { opacity: 1; } 100% { background: transparent; box-shadow: none; } }
+.cursor { display: inline-block; width: 10px; height: 22px; background: var(--green); vertical-align: -4px; animation: blink 1s steps(2) infinite; border-radius: 2px; }
+@keyframes blink { 50% { opacity: 0; } }
+#impSvg path { filter: drop-shadow(0 0 6px rgba(177,140,255,.6)); }
+#impSvg path.draw { stroke-dasharray: var(--len); stroke-dashoffset: var(--len); animation: draw 1.2s ease forwards; }
+@keyframes draw { to { stroke-dashoffset: 0; } }
+.brow .fill { box-shadow: 0 0 14px #7c9cff88; }
+.brow.pick .fill { box-shadow: 0 0 18px #3fd39baa; }
+.split { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 22px; align-items: start; }
+.cv { width: 100%; display: block; border-radius: 12px; background: #0a0818; border: 1px solid var(--line); }
+.cvnote { font-size: 13px; color: var(--muted); margin: 8px 2px 0; line-height: 1.45; }
+#tower { cursor: pointer; }
+.wheelbox { display: grid; grid-template-columns: 380px minmax(0, 1fr); gap: 26px; align-items: center; }
+#wheel { width: 380px; height: 380px; }
+#wheelG { transform-origin: 190px 190px; }
+.picked { font-size: 15px; color: var(--text-2); }
+.picked b { display: inline-block; margin-top: 6px; font-family: var(--mono); font-size: 30px; color: var(--green); background: #3fd39b1f; border: 2px solid var(--green); border-radius: 12px; padding: 6px 16px; box-shadow: 0 0 24px #3fd39b66; animation: pop .6s cubic-bezier(.2,1.6,.4,1) both; }
+@media (max-width: 900px) { .split, .wheelbox { grid-template-columns: 1fr; } #wheel { width: 300px; height: 300px; margin: 0 auto; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
+footer { padding: 14px 24px 22px; font-size: 13px; color: var(--muted); border-top: 1px solid var(--line); line-height: 1.6; }
+
+@media (max-width: 1150px) {
+  main { grid-template-columns: 1fr; }
+  #rail { flex-direction: row; flex-wrap: wrap; gap: 6px; padding: 14px 16px 0; }
+  .arrow, .loopnote { display: none; }
+  .stepbtn small { display: none; }
+  aside { border-left: 0; border-top: 1px solid var(--line); }
+  #stage { padding: 14px 16px; }
+}
+@media (max-width: 600px) {
+  header, #ask { padding-left: 16px; padding-right: 16px; }
+  .brow { grid-template-columns: 90px 1fr 52px; }
+  .brow .tag { display: none; }
+  #askRow { flex-direction: column; }
+  #run { height: 46px; }
+}
+</style>
+</head>
+<body>
+<canvas id="bg" aria-hidden="true"></canvas>
+<header>
+  <h1>How an <span>LLM</span> answers your question</h1>
+  <div id="status" role="status"><span class="dot"></span><span id="statusText">Loading the model…</span><span class="bar"><i id="statusBar"></i></span></div>
+</header>
+
+<section id="ask">
+  <div id="askRow">
+    <input id="q" type="text" maxlength="160" placeholder="Type any question, for example: Why is the sky blue?" aria-label="Your question">
+    <button id="run" disabled>Ask the model</button>
+  </div>
+  <div id="presets"><span class="lbl">Or try</span></div>
+</section>
+
+<main>
+  <nav id="rail" aria-label="Steps"></nav>
+  <section id="stage">
+    <div><div id="counter"></div><div id="caption" aria-live="polite">Type a question or pick one above.</div></div>
+    <div id="view"><p class="empty">The model runs inside your browser. Nothing you type leaves your computer.<br>The first visit downloads the model once (about 140 MB); after that it loads from the browser's cache.</p></div>
+  </section>
+  <aside>
+    <div class="transport">
+      <button class="ctl" id="bBack" title="Back (Left arrow)" aria-label="Back one step"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M5 4h2.6v16H5zM20 4.6v14.8L9 12z"/></svg></button>
+      <button class="ctl primary" id="bPlay" title="Play or pause (Space)">Play</button>
+      <button class="ctl" id="bNext" title="Forward (Right arrow)" aria-label="Forward one step"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M16.4 4H19v16h-2.6zM4 4.6v14.8L15 12z"/></svg></button>
+    </div>
+    <div class="transport-2">
+      <button class="ctl" id="bReset" title="Reset (R)">Reset</button>
+      <button class="ctl" id="bEnd" title="Skip to the end (E)">Skip to end</button>
+    </div>
+    <label class="slider">Speed <output id="speedVal">1x</output><input id="speed" type="range" min="0.5" max="3" step="0.5" value="1"></label>
+    <label class="slider">Temperature <output id="tempVal">0.4</output><input id="temp" type="range" min="0" max="1.5" step="0.1" value="0.4">
+      <small>0 = always take the top word (same answer every time). Higher = more random and creative, until it stops making sense.</small></label>
+    <div id="stats"></div>
+    <div id="say"><p id="sayText">A language model has one skill: given some text, say how likely each word piece is to come next. Everything else, answering questions, writing code, is that one step repeated.</p></div>
+  </aside>
+</main>
+
+<footer>
+  The model is <a href="https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct" target="_blank" rel="noopener">SmolLM2-135M-Instruct</a> (Hugging Face, Apache 2.0), run in the browser with <a href="https://huggingface.co/docs/transformers.js" target="_blank" rel="noopener">Transformers.js</a>.
+  It is about a thousand times smaller than ChatGPT or Claude, so its answers can be wrong; the steps are the same.
+  Every number on this page comes from the model as it runs; nothing is pre-recorded.
+</footer>
+
+<script type="module">
+import { AutoTokenizer, AutoModelForCausalLM, Tensor, LogitsProcessor, env } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.1';
+env.allowLocalModels = false;
+
+const MODEL_ID = 'HuggingFaceTB/SmolLM2-135M-Instruct';
+const SYSTEM = 'You are a helpful AI assistant named SmolLM, trained by Hugging Face';
+const MAX_NEW = 60;
+const PRESETS = ['Why is the sky blue?', 'What is the capital of France?', 'What documents can prove my home address?', 'Give me one tip for a job interview.', 'What is 12 + 7?', 'Write a short poem about the sea.'];
+const STEPS = [
+  ['What the model sees', 'your question, wrapped'],
+  ['1  Tokens', 'text becomes numbers'],
+  ['2  Inside the model', 'numbers per token, 30 layers'],
+  ['3  What matters', 'which words drive the answer'],
+  ['4  Chances', 'a score for every token'],
+  ['5  Pick one', 'draw by the chances'],
+  ['6  Repeat', 'the full answer, token by token'],
+];
+const $ = s => document.querySelector(s);
+const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const showTok = s => esc(s).replace(/\n/g, '↵').replace(/^ /, '<span class="space">·</span>');
+const pct = v => v >= 0.995 ? '>99%' : v < 0.005 && v > 0 ? '<1%' : Math.round(v * 100) + '%';
+
+let tok, model, imEnd, eos;
+const S = { typed: 0, step: -1, playing: false, run: null, speed: 1, temp: 0.4, layer: 0, sel: -1, busy: false };
+
+// ---------- model helpers ----------
+const T = a => new Tensor('int64', BigInt64Array.from(a.map(BigInt)), [1, a.length]);
+const enc = s => Array.from(tok(s, { add_special_tokens: false }).input_ids.data, Number);
+async function forward(ids, keys = false) {
+  const o = await model({ input_ids: T(ids), attention_mask: T(ids.map(() => 1)) });
+  const res = { logits: o.logits, L: o.logits.dims[1], V: o.logits.dims[2] };
+  if (keys) { res.keys = {}; for (const k in o) if (k.startsWith('present.') && k.endsWith('.key')) res.keys[+k.split('.')[1]] = o[k]; }
+  return res;
+}
+function row(f, i) { return f.logits.data.subarray(i * f.V, (i + 1) * f.V); }
+function softmaxT(lg, temp) { // probabilities at a temperature (temp 0 is treated as 1 for display; the pick is greedy)
+  const t = Math.max(temp, 0.05); let m = -Infinity; for (let i = 0; i < lg.length; i++) if (lg[i] > m) m = lg[i];
+  const p = new Float32Array(lg.length); let s = 0; for (let i = 0; i < lg.length; i++) { p[i] = Math.exp((lg[i] - m) / t); s += p[i]; }
+  for (let i = 0; i < lg.length; i++) p[i] /= s; return p; }
+function topk(p, k) { const idx = []; for (let i = 0; i < p.length; i++) { if (idx.length < k) { idx.push(i); idx.sort((a, b) => p[b] - p[a]); } else if (p[i] > p[idx[k - 1]]) { idx[k - 1] = i; idx.sort((a, b) => p[b] - p[a]); } } return idx.map(i => [i, p[i]]); }
+function rng(seed) { let s = seed >>> 0; return () => { s = (s + 0x6D2B79F5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+function hash(s) { let h = 2166136261; for (const c of s) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return h >>> 0; }
+function choose(p, temp, u) { // greedy at temperature 0, else sample from the top 40
+  const top = topk(p, 40); if (temp === 0) return top[0][0];
+  const s = top.reduce((a, b) => a + b[1], 0); let v = u * s; for (const [i, q] of top) { if (v < q) return i; v -= q; } return top[0][0]; }
+const piece = id => tok.decode([id], { skip_special_tokens: false });
+
+// ---------- one run: prompt -> answer -> importance ----------
+async function startRun(question, keep = 0) {
+  question = question.trim(); if (!question || !model) return;
+  const my = S.run = { question, temp: S.temp, ready: {}, gen: [], done: false };
+  $('#q').value = question; S.sel = -1; S.busy = true; $('#run').disabled = true;
+  const pre = enc(`<|im_start|>system\n${SYSTEM}<|im_end|>\n<|im_start|>user\n`), qIds = enc(question), post = enc(`<|im_end|>\n<|im_start|>assistant\n`);
+  my.pre = pre; my.qIds = qIds; my.post = post; my.prompt = [...pre, ...qIds, ...post]; my.qStart = pre.length;
+  const f = await forward(my.prompt, true); if (S.run !== my) return;
+  my.keys = f.keys; my.firstLogits = Float32Array.from(row(f, f.L - 1)); my.ready.prompt = true;
+  setStep(keep); renderStats();
+  await generate(my);
+  if (S.run !== my) return; my.done = true; refresh(false, true);
+  await importance(my); if (S.run !== my) return; my.ready.imp = true; refresh(false, true);
+  S.busy = false; $('#run').disabled = false;
+}
+async function generate(my) { // the library's generate() keeps a cache of earlier work (fast); our processor sees every step's scores and makes the pick
+  const r = rng(hash(my.question) ^ Math.round(my.temp * 100)), t0 = performance.now();
+  class Watch extends LogitsProcessor { _call(_ids, logits) { const d = logits.data;
+    if (S.run !== my) { d.fill(-Infinity); d[eos] = 0; return logits; } // a newer question was asked: stop
+    const lg = Float32Array.from(d); for (const g0 of my.gen) { const v = lg[g0.id]; lg[g0.id] = v > 0 ? v / 1.15 : v * 1.15; } // mild repetition penalty
+    const p = softmaxT(lg, my.temp), id = choose(p, my.temp, r());
+    my.gen.push({ id, p: p[id], top: topk(p, 5), text: piece(id), lg });
+    if (my.gen.length % 2 === 0) setTimeout(() => refresh(false, true), 0);
+    d.fill(-Infinity); d[id] = 0; return logits; } }
+  await model.generate({ input_ids: T(my.prompt), attention_mask: T(my.prompt.map(() => 1)), max_new_tokens: MAX_NEW, do_sample: false, repetition_penalty: 1.0, logits_processor: [new Watch()] });
+  my.secs = (performance.now() - t0) / 1000;
+}
+function focusOf(my) { // the answer position (among the first 16) where the model was least sure: the most interesting place to watch a pick
+  const n = Math.min(my.gen.length, 16); if (my.focus !== undefined && my.focusN === n) return my.focus; let best = 0, bh = -1;
+  for (let i = 0; i < n; i++) { const g0 = my.gen[i]; if (g0.id === imEnd || g0.id === eos) break; const p = softmaxT(g0.lg, 1); let h = 0; for (const v of p) if (v > 1e-9) h -= v * Math.log(v); if (h > bh) { bh = h; best = i; } }
+  my.focusN = n; my.focus = best; return best; }
+function focusLg(my) { return my.gen.length ? my.gen[focusOf(my)].lg : my.firstLogits; }
+function soFar(my) { return my.gen.slice(0, focusOf(my)).map(g0 => g0.text).join(''); }
+function words(my) { // group the question's tokens into words (a new word starts at a token that begins with a space)
+  const g = []; my.qIds.forEach((id, i) => { const t = piece(id); if (!g.length || /^\s/.test(t)) g.push({ text: t.trim(), idx: [i] }); else { g[g.length - 1].text += t; g[g.length - 1].idx.push(i); } });
+  return g.filter(w => w.text); }
+async function importance(my) { // remove each word in turn and measure how much less likely the model's own answer becomes
+  const ans = my.gen.filter(g => g.id !== imEnd && g.id !== eos).slice(0, 12).map(g => g.id); if (!ans.length) { my.imp = []; return; }
+  const score = async q => { const ids = [...my.pre, ...q, ...my.post], f = await forward([...ids, ...ans]); let lp = 0;
+    for (let j = 0; j < ans.length; j++) { const lg = row(f, ids.length - 1 + j); let m = -Infinity; for (const v of lg) if (v > m) m = v; let s = 0; for (const v of lg) s += Math.exp(v - m); lp += lg[ans[j]] - m - Math.log(s); }
+    return lp / ans.length; };
+  const base = await score(my.qIds), ws = words(my).slice(0, 14), out = [];
+  for (const w of ws) { if (S.run !== my) return; const q = my.qIds.filter((_, i) => !w.idx.includes(i)); const d = base - await score(q); out.push({ text: w.text, drop: Math.max(0, d) }); }
+  const tot = out.reduce((a, b) => a + b.drop, 0) || 1; out.forEach(o => { o.share = o.drop / tot; }); my.imp = out; }
+
+// ---------- rendering ----------
+function rail() { $('#rail').innerHTML = STEPS.map(([t, s], i) => `<button class="stepbtn${i === S.step ? ' on' : i < S.step ? ' done' : ''}" data-i="${i}"><b>${t}</b><small>${s}</small></button>${i < 6 ? '<div class="arrow">▼</div>' : ''}`).join('') +
+  '<p class="loopnote"><b>↺ Steps 1–5 run again for every token</b> of the answer. ChatGPT, Claude and Gemini work the same way, just much bigger.</p>';
+  $('#rail').querySelectorAll('.stepbtn').forEach(b => b.onclick = () => { if (S.run?.ready.prompt) { setPlaying(false); setStep(+b.dataset.i); } }); }
+const CAPS = ['The model never sees just your question. It sees a script with roles.', 'Tokens: the text is cut into word pieces, and each piece becomes a number.', 'Inside: every token becomes a list of numbers, reworked by 30 layers.', 'What matters: which words of your question steer the answer?', 'Chances: the model gives every token in its vocabulary a probability.', 'Pick: one token is drawn by those chances, then added to the text.', 'Repeat: the loop runs again, token by token, until the model says "done".'];
+function setStep(i) { S.step = Math.max(0, Math.min(6, i)); S.sel = -1; refresh(true); }
+function refresh(anim, live) { if (!S.run?.ready.prompt) return; renderStats(); buttons();
+  if (live && S.step !== 3 && S.step !== 6) return; // live progress only changes the "what matters" and "repeat" views
+  if (live && S.step === 3 && !S.run.ready.imp) return;
+  if (anim) S.typed = 0;
+  rail(); $('#caption').textContent = CAPS[S.step]; $('#counter').textContent = `STEP ${S.step} OF 6`; stopAnim();
+  const v = $('#view'); v.innerHTML = `<div class="${anim ? 'fade' : ''}">${VIEWS[S.step](S.run)}</div>`; after[S.step]?.(S.run); $('#sayText').innerHTML = SAY[S.step](S.run); }
+
+const PAL = ['#7c9cff', '#b18cff', '#5fd8f2', '#3fd39b', '#f2b740', '#ff6fa8', '#9aa7ff'];
+const RM = matchMedia('(prefers-reduced-motion: reduce)').matches;
+let rafId = 0;
+function stopAnim() { cancelAnimationFrame(rafId); rafId = 0; }
+function loop(fn) { stopAnim(); const t0 = performance.now(); const f = now => { if (fn((now - t0) / 1000) === false) return; if (!RM) rafId = requestAnimationFrame(f); }; rafId = requestAnimationFrame(f); }
+function ctx2d(id) { const c = document.getElementById(id); return c ? [c, c.getContext('2d')] : [null, null]; }
+function rr(g, x, y, w, h, r) { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
+
+const VIEWS = [
+  my => { const sys = esc(SYSTEM); return `<p class="h">Exactly what goes into the model</p><div class="tmpl"><span class="sp">&lt;|im_start|&gt;</span>system\n<span class="sys">${sys}</span><span class="sp">&lt;|im_end|&gt;</span>\n<span class="sp">&lt;|im_start|&gt;</span>user\n<span class="usr">${esc(my.question)}</span><span class="sp">&lt;|im_end|&gt;</span>\n<span class="sp">&lt;|im_start|&gt;</span>assistant\n<span style="color:var(--green)"><span class="cursor"></span> the model writes from here</span></div>
+    <div class="legend"><span><i style="background:var(--amber)"></i>special markers</span><span><i style="background:var(--muted)"></i>hidden instructions (system prompt)</span><span><i style="background:#7c9cff80"></i>your question</span></div>
+    <p class="note">The model has no idea it is "chatting". It only continues text. The markers make your question look like the start of a conversation, so the most likely continuation is an assistant's reply.</p>`; },
+  my => { const qt = my.qIds.map((id, i) => `<span class="tok" style="animation-delay:${(i * 0.09 / S.speed).toFixed(2)}s"><span class="t">${showTok(piece(id))}</span><span class="id">${id}</span></span>`).join('');
+    return `<p class="h">Your question as tokens (${my.qIds.length})</p><div class="toks">${qt}</div>
+    <p class="note"><span style="color:var(--cyan)">·</span> marks a space. Common words are one token; rare or long words are cut into pieces, so the model can read any word, even one it has never seen.</p>
+    <p class="note">The whole script from the step before is <b>${my.prompt.length} tokens</b>. The model knows <b>49,152</b> different tokens; ChatGPT-sized models know 100,000 or more.</p>`; },
+  my => `<div class="split"><div>${heatmap(my)}</div><div><canvas id="tower" class="cv" width="600" height="760" aria-label="All 30 layers"></canvas>
+    <p class="cvnote">All 30 layers, bottom to top, one column per token. Brightness = how strong that token's numbers are at that layer (real values). <b style="color:var(--text)">Click any layer</b> to show its numbers on the left.</p></div></div>`,
+  my => my.done && my.imp && my.imp.length ? `<div class="split"><div>${importanceView(my)}</div><div><canvas id="ring" class="cv" width="600" height="600" aria-label="Share of each word"></canvas><p class="cvnote">The same shares as a ring. The biggest slice is the word the answer depends on most.</p></div></div>` : importanceView(my),
+  my => `<div class="split"><div>${bars(my, false)}</div><div><canvas id="galaxy" class="cv" width="600" height="600" aria-label="All 49,152 tokens"></canvas><p class="cvnote">Every dot is one of the 49,152 tokens, the most likely in the centre. Bright = likely to come next. Almost all of them stay dark.</p></div></div>`,
+  my => wheelView(my),
+  my => { const g = my.gen, start = S.typed;
+    const col = p => p > 0.7 ? '#3fd39b' : p > 0.35 ? '#f2b740' : '#ff6fa8';
+    const html = g.map((x, i) => { const cls = `atok${S.sel === i ? ' sel' : ''}${i >= start ? ' new' : ''}`, d = i >= start ? `animation-delay:${((i - start) * 0.07 / S.speed).toFixed(2)}s;` : '';
+      return x.id === imEnd || x.id === eos ? `<span class="${cls}" data-i="${i}" style="${d}border-bottom-color:${col(x.p)};color:var(--muted)">[done]</span>` : `<span class="${cls}" data-i="${i}" style="${d}border-bottom-color:${col(x.p)}">${esc(x.text)}</span>`; }).join('');
+    S.typed = g.length;
+    const sel = S.sel >= 0 ? g[S.sel] : null;
+    const alt = sel ? `<div class="alt"><p class="h">Token ${S.sel + 1}: the top choices at that moment</p><div class="bars">${sel.top.map(([id, p]) => `<div class="brow${id === sel.id ? ' pick' : ' dim'}"><div class="lab">${showTok(piece(id))}</div><div class="track"><div class="fill" style="width:${p * 100}%"></div></div><div class="pct">${pct(p)}</div><div class="tag">${id === sel.id ? 'picked' : ''}</div></div>`).join('')}</div></div>`
+      : '<p class="note">Click any token to see what else the model could have written there.</p>';
+    return `<p class="h">The answer, ${g.length} tokens${my.done ? '' : ' (still writing…)'}</p><div class="answer">${html}${my.done ? '' : '<span class="cursor"></span>'}</div>
+    <div class="scale">sure <i></i> unsure  (line under each token = its chance)</div>${alt}`; },
+];
+function heatmap(my) { const K = my.keys[S.layer], [, , L, D] = K.dims, cols = 24, h = 0, ids = my.qIds.slice(0, 14);
+  let mx = 1e-6; ids.forEach((_, j) => { const pos = my.qStart + j; for (let c = 0; c < cols; c++) mx = Math.max(mx, Math.abs(K.data[((h * L) + pos) * D + c])); });
+  const cells = ids.map((id, j) => { const pos = my.qStart + j; let r = `<div class="rl">${showTok(piece(id))}</div>`;
+    for (let c = 0; c < cols; c++) { const v = K.data[((h * L) + pos) * D + c], a = (0.12 + 0.88 * Math.abs(v) / mx).toFixed(2); r += `<div class="c" title="${v.toFixed(3)}" style="background:${v >= 0 ? `rgba(124,156,255,${a})` : `rgba(255,111,168,${a})`};animation:pop .4s ease both;animation-delay:${((j * 0.03 + c * 0.012) / S.speed).toFixed(2)}s"></div>`; } return r; }).join('');
+  const seg = [0, 14, 29].map(l => `<button data-l="${l}" aria-pressed="${S.layer === l}">Layer ${l + 1}</button>`).join('');
+  return `<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px"><p class="h" style="margin:0">Layer ${S.layer + 1} of 30: real numbers per token</p><div class="seg" id="layers">${seg}</div></div>
+  <div class="heat" style="grid-template-columns:110px repeat(${cols},1fr)">${cells}</div>
+  <p class="note">Each row is one token of your question. Each square is one number the model computed for it (<span style="color:var(--brand)">blue</span> positive, <span style="color:var(--pink)">pink</span> negative; hover to see it). Shown: 24 of the 64 "key" numbers one attention head uses at this layer. Nobody wrote these; they come from 135 million learned weights.</p>
+  <p class="note">Early layers mostly say <b>what</b> each token is and <b>where</b> it sits; later layers mix in meaning from the words around it.</p>`; }
+function importanceView(my) { if (!my.done || !my.imp) return `<p class="h">What matters</p><p class="empty">Measuring… ${my.done ? 'the model re-reads your question once per word, each time with one word left out.' : 'the model is still writing its answer; the measuring starts right after.'}</p>`;
+  if (!my.imp.length) return '<p class="empty">The model gave an empty answer, so there is nothing to measure.</p>';
+  const mx = Math.max(...my.imp.map(o => o.share)), ans = my.gen.slice(0, 4).map(g => g.text).join('').trim();
+  return `<p class="h">Which words of your question shape the answer</p><div id="imp"><svg id="impSvg"></svg><div class="words">${my.imp.map((o, i) => `<div class="w${o.share === mx ? ' top' : ''}" data-i="${i}"><span class="chip">${esc(o.text)}</span><em>${Math.round(o.share * 100)}%</em></div>`).join('')}<div class="w ans"><span class="chip">${esc(ans || '…')} …</span><em>answer</em></div></div></div>
+  <p class="note">Thick line = that word matters a lot. This is <b>measured</b>, not guessed: the page removed each word in turn, re-ran the model, and checked how much less likely its own answer became. Inside the model the same job is done by <b>attention</b>: every token can look back at every earlier token and decide how much to borrow from it.</p>`; }
+function bars(my, pick) { const p = softmaxT(focusLg(my), my.temp), top = topk(p, 8), first = my.gen[focusOf(my)];
+  const rest = 1 - top.reduce((a, b) => a + b[1], 0);
+  return `<p class="h">Chances for the next token, at temperature ${my.temp}</p>${soFarBox(my)}<div class="bars">${top.map(([id, q]) => { const isPick = pick && first && id === first.id;
+    return `<div class="brow${pick ? (isPick ? ' pick' : ' dim') : ''}"><div class="lab">${showTok(piece(id))}</div><div class="track"><div class="fill" data-w="${q * 100}"></div></div><div class="pct">${pct(q)}</div><div class="tag">${isPick ? '← picked' : ''}</div></div>`; }).join('')}</div>
+  <p class="note">All the other 49,144 tokens share the remaining <b>${pct(Math.max(0, rest))}</b>. Move the <b>temperature</b> slider: low makes the top token dominate, high flattens the chances.</p>`; }
+function wheelSlices(my) { const p = softmaxT(focusLg(my), my.temp), top = topk(p, 7); const rest = Math.max(0, 1 - top.reduce((a, b) => a + b[1], 0));
+  const sl = top.map(([id, q], i) => ({ id, q, label: piece(id), color: PAL[i % PAL.length] })); if (rest > 0.001) sl.push({ id: -1, q: rest, label: 'others', color: '#2e2953' });
+  let a = 0; sl.forEach(s => { s.a0 = a; a += s.q * 360; s.a1 = a; }); return sl; }
+function soFarBox(my) { const t = soFar(my); return `<div style="font-family:var(--mono);font-size:17px;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin:0 0 8px;line-height:1.5"><span style="color:var(--muted)">Answer so far:</span> ${esc(t) || '<span style="color:var(--muted)">(nothing yet)</span>'}<span class="cursor"></span></div>
+  <p class="note" style="margin:0 0 14px;font-size:14px">Token ${focusOf(my) + 1} of the answer: the spot where the model was least sure. Most tokens are easy; this one was a real choice.</p>`; }
+function wheelView(my) { const sl = wheelSlices(my), R = 175, c = 190;
+  const pt = (ang, r) => { const t = (ang - 90) * Math.PI / 180; return [c + r * Math.cos(t), c + r * Math.sin(t)]; };
+  const paths = sl.map(s => { const [x0, y0] = pt(s.a0, R), [x1, y1] = pt(s.a1, R), big = s.a1 - s.a0 > 180 ? 1 : 0;
+    const d = s.a1 - s.a0 >= 359.9 ? `M${c},${c - R} A${R},${R} 0 1 1 ${c - 0.01},${c - R} Z` : `M${c},${c} L${x0},${y0} A${R},${R} 0 ${big} 1 ${x1},${y1} Z`;
+    const [lx, ly] = pt((s.a0 + s.a1) / 2, R * 0.66), lab = s.a1 - s.a0 > 16 ? `<text x="${lx}" y="${ly}" fill="#0d0b1f" font-size="17" font-weight="800" text-anchor="middle" dominant-baseline="middle" font-family="ui-monospace,Consolas,monospace" transform="rotate(${(s.a0 + s.a1) / 2} ${lx} ${ly})">${esc(s.label.replace(/\n/g, '↵').trim() || '·')}</text>` : '';
+    return `<path d="${d}" fill="${s.color}" stroke="#0d0b1f" stroke-width="2"/>${s.id === -1 ? '' : lab}`; }).join('');
+  return `<p class="h">Spin: the model draws the next token by the chances</p>${soFarBox(my)}<div class="wheelbox"><svg id="wheel" viewBox="0 0 380 380" aria-label="Chance wheel">
+    <defs><filter id="wg"><feGaussianBlur stdDeviation="6" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>
+    <circle cx="190" cy="190" r="184" fill="none" stroke="#463f78" stroke-width="4"/>
+    <g id="wheelG">${paths}</g><circle cx="190" cy="190" r="26" fill="#0d0b1f" stroke="#cfcaf0" stroke-width="3"/>
+    <path d="M176,0 L204,0 L190,30 Z" fill="#f4f2ff" filter="url(#wg)"/></svg>
+    <div><div class="bars">${sl.map(s => `<div class="brow" data-id="${s.id}" style="grid-template-columns:110px 1fr 60px"><div class="lab">${s.id === -1 ? 'others' : showTok(s.label)}</div><div class="track"><div class="fill" data-w="${s.q * 100}" style="background:${s.color}"></div></div><div class="pct">${pct(s.q)}</div></div>`).join('')}</div>
+    <p class="picked" id="pickedBox" style="min-height:76px"></p>
+    <p class="note">Each slice is as big as the token's chance. ${my.temp === 0 ? 'At temperature 0 the model skips the luck and always takes the biggest slice.' : 'A big slice wins often, a thin one sometimes, which is why the same question can get different answers.'}</p></div></div>`; }
+function spinWheel(my) { const g = $('#wheelG'); if (!g || !my.gen.length) return; const sl = wheelSlices(my), pick = my.gen[focusOf(my)].id; let s = sl.find(x => x.id === pick) || sl[sl.length - 1];
+  const r = rng(hash(my.question) + 7)(), mid = s.a0 + (s.a1 - s.a0) * (0.25 + 0.5 * r), dur = RM ? 0 : 4.2 / S.speed, end = 360 * 6 - mid;
+  g.style.transform = 'rotate(0deg)'; g.getBoundingClientRect();
+  g.style.transition = `transform ${dur}s cubic-bezier(.12,.75,.18,1)`; g.style.transform = `rotate(${end}deg)`;
+  setTimeout(() => { if (S.step !== 5 || S.run !== my) return; $('#pickedBox').innerHTML = `Landed on<br><b>${showTok(piece(pick))}</b>`; $('#view').querySelectorAll('.brow').forEach(b => { if (+b.dataset.id !== pick) b.classList.add('dim'); else b.classList.add('pick'); }); }, dur * 1000 + 50); }
+
+function tower(my) { const [cv, g] = ctx2d('tower'); if (!cv) return; const ids = my.qIds.slice(0, 14), n = ids.length, NL = 30;
+  if (!my.tower) { my.tower = []; for (let l = 0; l < NL; l++) { const K = my.keys[l], [, H, L, D] = K.dims, row = [];
+      for (let j = 0; j < n; j++) { const pos = my.qStart + j; let s = 0; for (let h = 0; h < H; h++) for (let c = 0; c < D; c++) { const v = K.data[((h * L) + pos) * D + c]; s += v * v; } row.push(Math.sqrt(s / (H * D))); }
+      const mx = Math.max(...row), mn = Math.min(...row); my.tower.push(row.map(v => (v - mn) / ((mx - mn) || 1))); } }
+  const W = cv.width, Hh = cv.height, left = 54, top = 20, bottom = 80, cw = (W - left - 16) / n, ch = (Hh - top - bottom) / NL;
+  const parts = Array.from({ length: 70 }, (_, i) => ({ j: i % n, y: Math.random(), v: 0.15 + Math.random() * 0.35 }));
+  cv.onclick = e => { const b = cv.getBoundingClientRect(), y = (e.clientY - b.top) * Hh / b.height, l = NL - 1 - Math.floor((y - top) / ch); if (l >= 0 && l < NL) { S.layer = l; refresh(); } };
+  loop(t => { g.clearRect(0, 0, W, Hh); const wave = (t * 0.45 * S.speed) % 1.25;
+    for (let l = 0; l < NL; l++) { const y = top + (NL - 1 - l) * ch, near = Math.max(0, 1 - Math.abs(wave * NL - l) / 3);
+      for (let j = 0; j < n; j++) { const v = my.tower[l][j], a = 0.08 + 0.72 * v + 0.25 * near; g.fillStyle = `rgba(${Math.round(124 + 53 * v)},${Math.round(156 - 16 * v)},255,${Math.min(1, a).toFixed(3)})`;
+        rr(g, left + j * cw + 2, y + 2, cw - 4, ch - 4, 3); g.fill(); }
+      if (l === S.layer) { g.strokeStyle = '#f4f2ff'; g.lineWidth = 2.5; rr(g, left - 2, y, W - left - 14, ch, 4); g.stroke(); }
+      if (l === 0 || (l + 1) % 5 === 0 || l === S.layer) { g.fillStyle = l === S.layer ? '#f4f2ff' : '#9d97c4'; g.font = '700 15px Plus Jakarta Sans, sans-serif'; g.textAlign = 'right'; g.fillText(String(l + 1), left - 10, y + ch / 2 + 5); } }
+    g.globalCompositeOperation = 'lighter';
+    parts.forEach(p => { p.y += p.v * 0.012 * S.speed; if (p.y > 1) { p.y = 0; p.j = Math.floor(Math.random() * n); } const x = left + p.j * cw + cw / 2, y = top + (1 - p.y) * NL * ch;
+      const gr = g.createRadialGradient(x, y, 0, x, y, 9); gr.addColorStop(0, 'rgba(95,216,242,.9)'); gr.addColorStop(1, 'rgba(95,216,242,0)'); g.fillStyle = gr; g.fillRect(x - 9, y - 9, 18, 18); });
+    g.globalCompositeOperation = 'source-over';
+    g.save(); g.fillStyle = '#cfcaf0'; g.font = '600 15px ui-monospace, Consolas, monospace'; g.textAlign = 'right';
+    ids.forEach((id, j) => { g.save(); g.translate(left + j * cw + cw / 2 + 5, Hh - bottom + 12); g.rotate(-Math.PI / 3); g.fillText(piece(id).trim().slice(0, 9), 0, 0); g.restore(); }); g.restore(); }); }
+function ring(my) { const [cv, g] = ctx2d('ring'); if (!cv) return; const W = cv.width, c = W / 2, R = 230, r0 = 140, imp = my.imp, mx = Math.max(...imp.map(o => o.share)), best = imp.find(o => o.share === mx);
+  loop(t => { const k = RM ? 1 : Math.min(1, t * 0.8 * S.speed), e = 1 - Math.pow(1 - k, 3); g.clearRect(0, 0, W, W); let a = -Math.PI / 2;
+    imp.forEach((o, i) => { const sw = o.share * Math.PI * 2 * e, isB = o === best; g.beginPath(); g.arc(c, c, isB ? R + 12 : R, a, a + sw); g.arc(c, c, r0, a + sw, a, true); g.closePath();
+      g.fillStyle = isB ? '#b18cff' : `rgba(177,140,255,${(0.18 + 0.5 * o.share / mx).toFixed(2)})`; if (isB) { g.shadowColor = '#b18cff'; g.shadowBlur = 30; } g.fill(); g.shadowBlur = 0; g.strokeStyle = '#0a0818'; g.lineWidth = 3; g.stroke();
+      if (o.share > 0.06 && k === 1) { const m = a + sw / 2; g.fillStyle = isB ? '#0d0b1f' : '#f4f2ff'; g.font = '800 20px Plus Jakarta Sans, sans-serif'; g.textAlign = 'center'; g.fillText(o.text.slice(0, 10), c + Math.cos(m) * (R + r0) / 2, c + Math.sin(m) * (R + r0) / 2 + 7); }
+      a += sw; });
+    g.textAlign = 'center'; g.fillStyle = '#d4bfff'; g.font = '800 64px Plus Jakarta Sans, sans-serif'; g.fillText(Math.round(best.share * 100 * e) + '%', c, c + 10); g.fillStyle = '#cfcaf0'; g.font = '700 22px Plus Jakarta Sans, sans-serif'; g.fillText('"' + best.text.slice(0, 14) + '"', c, c + 50);
+    return k < 1; }); }
+function galaxy(my) { const [cv, g] = ctx2d('galaxy'); if (!cv) return; const W = cv.width, c = W / 2, p = softmaxT(focusLg(my), my.temp), N = p.length;
+  if (!my.gal || my.gal.temp !== my.temp || my.gal.f !== focusOf(my)) { const order = Array.from({ length: N }, (_, i) => i).sort((a, b) => p[b] - p[a]), off = document.createElement('canvas'); off.width = off.height = W; const o = off.getContext('2d'), GA = Math.PI * (3 - Math.sqrt(5)), pos = new Map();
+    order.forEach((id, rank) => { let x, y; if (rank === 0) { x = c; y = c; } else if (rank < 12) { const th = -Math.PI / 2 + (rank - 1) * 2 * Math.PI / 11, rad = rank % 2 ? 118 : 178; x = c + rad * Math.cos(th); y = c + rad * Math.sin(th); } else { const rad = 60 + (W / 2 - 72) * Math.sqrt((rank - 11) / N), th = rank * GA; x = c + rad * Math.cos(th); y = c + rad * Math.sin(th); } if (rank < 12) { pos.set(id, [x, y]); return; }
+      const lp = Math.log(p[id] + 1e-12), a = Math.max(0.05, Math.min(1, (lp + 18) / 18)); o.fillStyle = `rgba(124,156,255,${a.toFixed(3)})`; o.fillRect(x, y, 1.6, 1.6); });
+    my.gal = { temp: my.temp, f: focusOf(my), off, order, pos }; }
+  const G = my.gal;
+  loop(t => { const k = RM ? 1 : Math.min(1, t * 0.7 * S.speed); g.clearRect(0, 0, W, W); g.globalAlpha = k; g.drawImage(G.off, 0, 0); g.globalAlpha = 1;
+    G.order.slice(0, 12).forEach((id, i) => { const [x, y] = G.pos.get(id), rad = (7 + 46 * Math.sqrt(p[id])) * k * (1 + 0.06 * Math.sin(t * 3 + i)), gr = g.createRadialGradient(x, y, 0, x, y, rad);
+      gr.addColorStop(0, i === 0 ? 'rgba(63,211,155,.95)' : 'rgba(179,196,255,.85)'); gr.addColorStop(1, 'rgba(124,156,255,0)'); g.fillStyle = gr; g.beginPath(); g.arc(x, y, rad, 0, Math.PI * 2); g.fill();
+      if (i < 8 && k === 1) { g.fillStyle = '#f4f2ff'; g.font = `700 ${i === 0 ? 22 : 16}px ui-monospace, Consolas, monospace`; g.textAlign = 'center'; g.fillText(`${piece(id).replace(/\n/g, '↵').trim() || '·'} ${pct(p[id])}`, x, y + 6); } }); }); }
+
+const after = {
+  2: my => { $('#layers')?.querySelectorAll('button').forEach(b => b.onclick = () => { S.layer = +b.dataset.l; refresh(); }); tower(my); },
+  3: my => { drawCurves(); if (my.imp?.length && my.done) ring(my); },
+  4: my => { grow(); galaxy(my); },
+  5: my => { grow(); setTimeout(() => spinWheel(my), 250); },
+  6: () => $('#view').querySelectorAll('.atok').forEach(el => el.onclick = () => { S.sel = +el.dataset.i; refresh(); }),
+};
+function grow() { requestAnimationFrame(() => requestAnimationFrame(() => $('#view').querySelectorAll('.fill[data-w]').forEach(el => { el.style.width = el.dataset.w + '%'; }))); }
+function drawCurves() { const box = $('#imp'), svg = $('#impSvg'); if (!box || !svg) return; const b = box.getBoundingClientRect(), a = box.querySelector('.ans .chip').getBoundingClientRect();
+  const mx = Math.max(...S.run.imp.map(o => o.share)) || 1, ax = a.left + a.width / 2 - b.left, ay = a.top - b.top;
+  svg.innerHTML = [...box.querySelectorAll('.w:not(.ans)')].map((w, i) => { const o = S.run.imp[+w.dataset.i], c = w.querySelector('.chip').getBoundingClientRect(), x = c.left + c.width / 2 - b.left, y = c.top - b.top;
+    const lift = Math.min(120, 40 + Math.abs(ax - x) * 0.25); return `<path class="draw" style="animation-delay:${(i * 0.12 / S.speed).toFixed(2)}s" d="M${ax},${ay - 2} C${ax},${Math.min(ay, y) - lift} ${x},${Math.min(ay, y) - lift} ${x},${y - 2}" fill="none" stroke="rgba(177,140,255,${(0.2 + 0.8 * o.share / mx).toFixed(2)})" stroke-width="${(1.5 + 12 * o.share / mx).toFixed(1)}" stroke-linecap="round"/>`; }).join('');
+  svg.querySelectorAll('path').forEach(p => p.style.setProperty('--len', Math.ceil(p.getTotalLength()))); }
+
+const SAY = [
+  my => 'Your question is wrapped in a hidden script before the model sees it. The system line is an instruction from whoever runs the model; you normally never see it. Then everything is turned into tokens.',
+  my => `A computer can only calculate with numbers, so the text is cut into ${my.qIds.length} tokens and each one is swapped for its number in the vocabulary. The same word always gets the same number.`,
+  my => 'A single number says nothing about meaning, so each token becomes a long list of numbers (576 here, many thousands in big models). The list is then reworked 30 times, once per layer. At each layer, attention lets every token look at the tokens before it.',
+  my => my.imp?.length ? `"${esc(my.imp.reduce((a, b) => a.share > b.share ? a : b).text)}" steers the answer most. Try your own question: the key word usually wins, while small words like "the" matter little. This is what attention learns to do, without anyone telling it where to look.` : 'The page is re-running the model with each word of your question removed, to measure which ones change the answer most.',
+  my => 'The last layer gives a score to every one of the 49,152 tokens, and the scores become chances that add up to 100%. The model never looks an answer up; it only has these chances.',
+  my => my.temp === 0 ? 'With temperature 0 the model always takes the top token, so the same question always gets the same answer. Raise the temperature and ask again to see the answer change.' : 'The model draws one token at random, weighted by the chances. Likely tokens come up often, unlikely ones sometimes. That is why the same question can get different answers.',
+  my => `The picked token is added to the text and steps 1–5 run again: ${my.gen.length} times for this answer${my.secs ? `, in ${my.secs.toFixed(1)} seconds on your computer` : ''}. It stops when the model picks the "end" marker. Green tokens were easy; pink ones were close calls.`,
+];
+function renderStats() { const my = S.run; const kv = (k, v) => `<div class="kv"><span>${k}</span><b>${v}</b></div>`;
+  $('#stats').innerHTML = kv('Model', 'SmolLM2 135M') + kv('Weights (learned numbers)', '135 million') + kv('Layers', '30') + kv('Vocabulary', '49,152 tokens') +
+    (my ? kv('Tokens in the prompt', my.prompt.length) + kv('Tokens in the answer', my.gen.length + (my.done ? '' : '…')) : ''); }
+function buttons() { const ok = !!S.run?.ready.prompt; $('#bBack').disabled = !ok || S.step <= 0; $('#bNext').disabled = !ok || S.step >= 6; $('#bEnd').disabled = !ok || S.step >= 6; $('#bReset').disabled = !ok; $('#bPlay').disabled = !ok; $('#bPlay').textContent = S.playing ? 'Pause' : 'Play'; }
+
+// ---------- controls ----------
+let timer = null;
+function setPlaying(on) { S.playing = on; clearTimeout(timer); if (on) tickPlay(); buttons(); }
+function tickPlay() { if (!S.playing) return; if (S.step >= 6) { setPlaying(false); return; } timer = setTimeout(() => { setStep(S.step + 1); tickPlay(); }, 6000 / S.speed); }
+$('#bBack').onclick = () => { setPlaying(false); setStep(S.step - 1); };
+$('#bNext').onclick = () => { setPlaying(false); setStep(S.step + 1); };
+$('#bReset').onclick = () => { setPlaying(false); setStep(0); };
+$('#bEnd').onclick = () => { setPlaying(false); setStep(6); };
+$('#bPlay').onclick = () => { if (S.step >= 6) setStep(0); setPlaying(!S.playing); };
+$('#speed').oninput = e => { S.speed = +e.target.value; $('#speedVal').textContent = S.speed + 'x'; };
+let tempT = null;
+$('#temp').oninput = e => { S.temp = +e.target.value; $('#tempVal').textContent = S.temp.toFixed(1); clearTimeout(tempT);
+  tempT = setTimeout(() => { if (S.run && model) startRun(S.run.question, S.step); }, 500); };
+$('#run').onclick = () => startRun($('#q').value);
+$('#q').onkeydown = e => { if (e.key === 'Enter' && !$('#run').disabled) startRun($('#q').value); };
+document.addEventListener('keydown', e => { if (e.target.tagName === 'INPUT' || !S.run?.ready.prompt) return;
+  if (e.key === ' ') { e.preventDefault(); $('#bPlay').click(); } else if (e.key === 'ArrowRight') $('#bNext').click(); else if (e.key === 'ArrowLeft') $('#bBack').click();
+  else if (e.key === 'r' || e.key === 'R') $('#bReset').click(); else if (e.key === 'e' || e.key === 'E') $('#bEnd').click(); });
+window.addEventListener('resize', () => { if (S.step === 3) drawCurves(); });
+PRESETS.forEach(p => { const b = document.createElement('button'); b.className = 'preset'; b.textContent = p; b.onclick = () => { if (model) { setPlaying(false); startRun(p); } else $('#q').value = p; }; $('#presets').appendChild(b); });
+rail(); renderStats(); buttons();
+
+
+// ---------- background: a slowly drifting network ----------
+(() => { const cv = $('#bg'), g = cv.getContext('2d'); let W, H; const N = 64, pts = Array.from({ length: N }, () => ({ x: Math.random(), y: Math.random(), vx: (Math.random() - .5) * 0.00025, vy: (Math.random() - .5) * 0.00025 }));
+  const size = () => { W = cv.width = innerWidth; H = cv.height = innerHeight; }; size(); addEventListener('resize', size);
+  const draw = () => { g.clearRect(0, 0, W, H); pts.forEach(p => { p.x += p.vx; p.y += p.vy; if (p.x < 0 || p.x > 1) p.vx *= -1; if (p.y < 0 || p.y > 1) p.vy *= -1; });
+    for (let i = 0; i < N; i++) for (let j = i + 1; j < N; j++) { const a = pts[i], b = pts[j], dx = (a.x - b.x) * W, dy = (a.y - b.y) * H, d = Math.hypot(dx, dy); if (d < 170) { g.strokeStyle = `rgba(124,156,255,${(0.11 * (1 - d / 170)).toFixed(3)})`; g.lineWidth = 1; g.beginPath(); g.moveTo(a.x * W, a.y * H); g.lineTo(b.x * W, b.y * H); g.stroke(); } }
+    pts.forEach((p, i) => { g.fillStyle = i % 3 ? 'rgba(124,156,255,.35)' : 'rgba(177,140,255,.45)'; g.beginPath(); g.arc(p.x * W, p.y * H, 2.2, 0, 7); g.fill(); });
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) requestAnimationFrame(draw); };
+  draw(); })();
+
+// ---------- load ----------
+(async () => {
+  const files = {};
+  const prog = x => { if (x.status === 'progress' && x.total) { files[x.file] = [x.loaded, x.total]; const a = Object.values(files).reduce((s, v) => [s[0] + v[0], s[1] + v[1]], [0, 0]);
+    $('#statusBar').style.width = (100 * a[0] / a[1]).toFixed(1) + '%'; $('#statusText').textContent = `Downloading the model… ${(a[0] / 1e6).toFixed(0)} of ${(a[1] / 1e6).toFixed(0)} MB`; } };
+  try {
+    tok = await AutoTokenizer.from_pretrained(MODEL_ID, { progress_callback: prog });
+    model = await AutoModelForCausalLM.from_pretrained(MODEL_ID, { dtype: 'q8', device: 'wasm', progress_callback: prog });
+    imEnd = enc('<|im_end|>')[0]; eos = tok.eos_token_id ?? 2;
+    $('#status').className = 'ready'; $('#statusText').textContent = 'Model ready, running on your computer';
+    $('#run').disabled = false; window.__ready = true;
+    startRun($('#q').value || PRESETS[0]);
+  } catch (err) { console.error(err); $('#status').className = 'error'; $('#statusText').textContent = 'The model could not load: ' + (err.message || err); window.__error = String(err); }
+})();
+</script>
+</body>
+</html>
