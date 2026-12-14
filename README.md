@@ -1,20 +1,24 @@
 # How an LLM answers your question
 
-An interactive page that shows, step by step, how a large language model answers a question:
-the hidden prompt, tokens, the numbers inside the model across 30 layers, which words matter,
-the chances for every next token, the pick (as a spinning wheel), and the full answer token by token.
+Type a question and watch a real language model answer it, step by step, in your browser:
+the hidden prompt, tokens, the numbers inside every layer, which words matter, the chances for
+every token, the pick, and the full answer token by token.
 
-Everything runs in the visitor's browser with [Transformers.js](https://huggingface.co/docs/transformers.js)
-and the small open model [SmolLM2-135M-Instruct](https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct) (Apache 2.0).
-No server, no API key, and nothing typed leaves the browser. The first visit downloads the model once (about 140 MB).
+- Built with React + Vite. The model runs in a background Web Worker with
+  [Transformers.js](https://huggingface.co/docs/transformers.js), so the animations stay smooth.
+- Two models to compare: **SmolLM2-360M-Instruct** (default, about 365 MB, knows more facts) and
+  **SmolLM2-135M-Instruct** (about 137 MB, faster, more often wrong). Downloaded once, then cached by the browser.
+- Every number on the page comes from the model as it runs. Nothing is pre-recorded, nothing leaves your computer,
+  and there are no keys or servers.
 
-All numbers on the page come from the model as it runs:
-- **Inside the model**: the real "key" vectors from every layer.
-- **What matters**: measured by removing each word of the question and checking how much less likely the answer becomes.
-- **Chances / Pick**: the model's real next-token probabilities, at the chosen temperature.
+## Run it locally
 
-## Run locally
-Any static file server, for example `python -m http.server`, then open http://localhost:8000.
+```
+npm install
+npm run dev
+```
 
 ## Publish
-GitHub → Settings → Pages → Deploy from branch → `main` / root.
+
+Every push to `main` builds the site and publishes it with GitHub Pages
+(`.github/workflows/pages.yml`). One-time setup: repo **Settings → Pages → Source: GitHub Actions**.
