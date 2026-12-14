@@ -138,6 +138,14 @@ a { color: var(--brand-2); }
 .wheelbox { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 26px; align-items: start; }
 .wheel { display: block; width: clamp(200px, calc(100vh - 400px), 360px); height: auto; aspect-ratio: 1; margin: 0 auto; position: sticky; top: 16px; }
 .wheelbox .picked { min-height: 0; margin: 10px 0 0; }
+.brow.wcols { grid-template-columns: 100px minmax(60px, 1fr) 52px 128px; }
+.brow.wcols.sims, .brow.head.wcols:has(> :nth-child(5)) { grid-template-columns: 100px minmax(60px, 1fr) 52px 128px 56px; }
+.brow .vs { font-size: 13px; font-weight: 700; color: var(--text-2); white-space: nowrap; }
+.brow .won { font-weight: 800; color: var(--cyan); font-variant-numeric: tabular-nums; text-align: right; }
+.brow.dim .vs { opacity: 1; }
+.landrow { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.spin100 { height: 40px; padding: 0 16px; font-size: 14px; }
+@container (max-width: 760px) { .brow.wcols, .brow.wcols.sims, .brow.head.wcols:has(> :nth-child(5)) { grid-template-columns: 80px minmax(40px, 1fr) 46px 104px 40px; } .brow .vs { font-size: 12px; } }
 .picked { font-size: 15px; color: var(--text-2); min-height: 80px; }
 .picked b { display: inline-block; margin-top: 6px; font-family: var(--mono); font-size: 30px; color: var(--green); background: #3fd39b1f; border: 2px solid var(--green); border-radius: 12px; padding: 6px 16px; box-shadow: 0 0 24px #3fd39b66; }
 .answer { line-height: 2.3; font-size: 18px; }

@@ -145,10 +145,23 @@ export function WheelView({ run, speed, focus: f, setSpot, autoSpot }) {
   const sl = top.map((t, i) => ({ ...t, color: PAL[i % PAL.length] })); if (rest > 0.001) sl.push({ id: -1, q: rest, text: 'others', color: '#2e2953' });
   let acc = 0; sl.forEach(s => { s.a0 = acc; acc += s.q * 360; s.a1 = acc; });
   const pickTok = run.gen[f.index], pick = pickTok?.id;
-  const [rot, setRot] = useState(0), [landed, setLanded] = useState(false);
+  const [rot, setRot] = useState(0), [landed, setLanded] = useState(false), [sims, setSims] = useState(null);
   const dur = RM ? 0 : 4.2 / speed;
+  const pickQ = sl.find(x => x.id === pick)?.q ?? pickTok?.p ?? 0;
+  const versus = q => { // how a word compares with the picked one, in plain words
+    if (!pickQ || !q) return '';
+    const r = q / pickQ;
+    if (r >= 1.15) return `${r >= 10 ? Math.round(r) : r.toFixed(1)}× more likely`;
+    if (r <= 1 / 1.15) return `${1 / r >= 10 ? Math.round(1 / r) : (1 / r).toFixed(1)}× less likely`;
+    return 'about as likely';
+  };
+  const spin100 = () => { // spin the same wheel 100 times: how often does each slice win?
+    const n = sl.map(() => 0);
+    for (let k = 0; k < 100; k++) { let u = Math.random(), j = 0; while (j < sl.length - 1 && u >= sl[j].q) { u -= sl[j].q; j++; } n[j]++; }
+    setSims(n);
+  };
   useEffect(() => {
-    setLanded(false); setRot(0); if (pick === undefined) return;
+    setLanded(false); setRot(0); setSims(null); if (pick === undefined) return;
     const s = sl.find(x => x.id === pick) || sl[sl.length - 1], r = rng(hash(run.question) + 7)(), mid = s.a0 + (s.a1 - s.a0) * (0.25 + 0.5 * r);
     const a = setTimeout(() => setRot(360 * 6 - mid), 250), b = setTimeout(() => setLanded(true), 250 + dur * 1000 + 50);
     return () => { clearTimeout(a); clearTimeout(b); };
@@ -175,9 +188,23 @@ export function WheelView({ run, speed, focus: f, setSpot, autoSpot }) {
       </svg>
       <div>
         <SoFar run={run} focus={f} setSpot={setSpot} autoSpot={autoSpot} />
-        <div className="bars">{sl.map((s, i) => <div key={i} className={'brow' + (landed ? (s.id === pick ? ' pick' : ' dim') : '')} style={{ gridTemplateColumns: '110px 1fr 60px' }}>
-          <div className="lab">{s.id === -1 ? 'others' : <Tok text={s.text} />}</div><Bar q={s.q} color={s.color} delay={i * 0.05} /><div className="pct">{pct(s.q)}</div></div>)}</div>
-        <p className="picked">{landed && pickTok && <>Landed on<br /><motion.b initial={{ scale: 0.4, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ type: 'spring', stiffness: 400, damping: 14 }}><Tok text={pickTok.text} /></motion.b></>}</p>
+        <div className="brow head wcols"><div /><div>chance</div><div /><div>vs. the picked word</div>{sims && <div>won in 100 spins</div>}</div>
+        <div className="bars">{sl.map((s, i) => <div key={i} className={'brow wcols' + (landed ? (s.id === pick ? ' pick' : ' dim') : '') + (sims ? ' sims' : '')}>
+          <div className="lab">{s.id === -1 ? 'others' : <Tok text={s.text} />}</div><Bar q={s.q} color={s.color} delay={i * 0.05} /><div className="pct">{pct(s.q)}</div>
+          <div className="vs">{landed ? (s.id === pick ? <span className="tag">✓ picked</span> : versus(s.q)) : ''}</div>
+          {sims && <div className="won">{sims[i]}</div>}</div>)}</div>
+        <div className="landrow">
+          <p className="picked">{landed && pickTok && <>Landed on<br /><motion.b initial={{ scale: 0.4, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ type: 'spring', stiffness: 400, damping: 14 }}><Tok text={pickTok.text} /></motion.b></>}</p>
+          {landed && sl.length > 1 && <button className="ctl spin100" onClick={spin100}>{sims ? 'Spin 100 times again' : 'Spin 100 times'}</button>}
+        </div>
+        {landed && pickTok && (() => {
+          const best = sl.filter(x => x.id !== -1)[0];
+          if (!best || run.temp === 0) return null;
+          return best.id === pick
+            ? <p className="note">It landed on the most likely word. {sl.length > 2 ? `The others were still possible: "${shown(sl[1].text).trim()}" had ${pct(sl[1].q)}.` : ''}</p>
+            : <p className="note" style={{ color: 'var(--amber)' }}>It landed on <b>"{shown(pickTok.text).trim()}"</b> ({pct(pickQ)}), even though <b>"{shown(best.text).trim()}"</b> had {pct(best.q)}, {versus(best.q)}. Luck decided this word.</p>;
+        })()}
+        {sims && <p className="note">100 spins of this same wheel: each word wins about as often as its chance. That is the whole trick: likely words come up most of the time, unlikely ones now and then.</p>}
         <p className="note">Each slice is as big as the token's chance. {run.temp === 0 ? 'At temperature 0 the model skips the luck and always takes the biggest slice.' : 'A big slice wins often, a thin one sometimes, which is why the same question can get different answers.'}</p>
       </div>
     </div>
