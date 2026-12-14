@@ -33,6 +33,35 @@ function say(step, run, cfg) {
   }
 }
 
+// Which answer word steps 4 and 5 open on: a word the answer adds (not already in the question, not a small word like "the"),
+// and among those the one where the model had the most real choice. Falls back to the least-sure spot.
+const SMALL = new Set('the a an is are was were be been of to in on at for and or but it its this that these those with as by from your you i we they he she their there here what which who how why when can will would should could do does did not no yes so if then than also more most very just about into over some any all each one my me our us'.split(' '));
+function lev(a, b) {
+  const d = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) { let prev = d[0]; d[0] = i; for (let j = 1; j <= b.length; j++) { const t = d[j]; d[j] = Math.min(d[j] + 1, d[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = t; } }
+  return d[b.length];
+}
+function keySpot(run) {
+  const g = run.gen, qText = run.question.toLowerCase(), qWords = qText.match(/[a-z]+/g) || [], qNums = qText.match(/\d+/g) || [], cands = [];
+  for (let i = 0; i < g.length; i++) {
+    if (g[i].end) break;
+    const t = g[i].text, prev = i ? g[i - 1].text : ' ', isNum = /^\s*\d/.test(t);
+    const starts = i === 0 || /^\s/.test(t) || /\s$/.test(prev) || (isNum && !/\d$/.test(prev)); // a new word or number starts here
+    if (!starts) continue;
+    let w = t;
+    for (let j = i + 1; j < g.length && !g[j].end && (isNum ? /^\d/ : /^[A-Za-z]/).test(g[j].text); j++) w += g[j].text;
+    w = w.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (!w) continue;
+    if (isNum) { if (qNums.includes(w)) continue; } // a number from the question is not news
+    else if (w.length < 3 || SMALL.has(w) || qWords.some(q => lev(q, w) <= Math.max(1, Math.floor(w.length / 3)))) continue; // small word, or already in the question (typos allowed)
+    const sp = run.spots?.[i]; if (!sp) continue;
+    cands.push([i, sp.top.find(x => x.id === g[i].id)?.raw ?? 0, isNum]);
+  }
+  if (!cands.length) return run.best ?? 0;
+  const nums = cands.filter(c => c[2]); // an answer with a new number: that number is the key word
+  return (nums.length ? nums : cands).reduce((a, b) => (b[1] < a[1] ? b : a))[0];
+}
+
 const Icon = ({ d }) => <svg viewBox="0 0 24 24"><path fill="currentColor" d={d} /></svg>;
 
 export default function App() {
@@ -133,7 +162,8 @@ export default function App() {
   const ready = status.state === 'ready', busy = run && !(run.imp && run.done);
   const View = VIEWS[step];
   const needFocus = step === 4 || step === 5;
-  const spotIdx = run?.spots ? (spot >= 0 && run.spots[spot] ? spot : run.best ?? 0) : -1;
+  const autoSpot = run?.spots ? keySpot(run) : -1;
+  const spotIdx = run?.spots ? (spot >= 0 && run.spots[spot] ? spot : autoSpot) : -1;
   const focus = spotIdx >= 0 ? run.spots[spotIdx] : null;
   const kv = (k, v) => <div className="kv" key={k}><span>{k}</span><b>{v}</b></div>;
 
@@ -171,7 +201,7 @@ export default function App() {
             : <AnimatePresence mode="wait">
               <motion.div key={step + ':' + run.id + (needFocus ? ':' + spotIdx : '')} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.3 }}>
                 {needFocus && !focus ? <p className="empty">Working out the chances…</p>
-                  : <View run={run} cfg={cfg} model={model} speed={speed} layer={Math.min(layer, cfg.layers - 1)} setLayer={setLayer} sel={sel} setSel={setSel} focus={focus} setSpot={setSpot} />}
+                  : <View run={run} cfg={cfg} model={model} speed={speed} layer={Math.min(layer, cfg.layers - 1)} setLayer={setLayer} sel={sel} setSel={setSel} focus={focus} setSpot={setSpot} autoSpot={autoSpot} />}
                 {run.error && <p className="note" style={{ color: 'var(--pink)' }}>Something went wrong while the model was running: {run.error}</p>}
               </motion.div>
             </AnimatePresence>}
