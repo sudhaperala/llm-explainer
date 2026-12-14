@@ -103,7 +103,7 @@ export function Tower({ run, layer, setLayer, speed, qTexts }) {
     const cv = ref.current, b = cv.getBoundingClientRect(), Hh = cv.height, top = 20, ch = (Hh - top - 80) / NL;
     const l = NL - 1 - Math.floor(((e.clientY - b.top) * Hh / b.height - top) / ch); if (l >= 0 && l < NL) setLayer(l);
   };
-  return <canvas ref={ref} className="cv" width="600" height="780" style={{ cursor: 'pointer' }} onClick={click} aria-label={`All ${NL} layers`} />;
+  return <canvas ref={ref} className="cv tall" width="600" height="780" style={{ cursor: 'pointer' }} onClick={click} aria-label={`All ${NL} layers`} />;
 }
 
 // Step 3: the same "what matters" shares as a glowing ring.

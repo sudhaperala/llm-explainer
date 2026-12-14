@@ -13,9 +13,14 @@ function Bar({ q, color, delay = 0 }) {
   return <div className="track"><motion.div className="fill" style={color ? { background: color } : null} initial={{ width: 0 }} animate={{ width: `${q * 100}%` }} transition={{ duration: RM ? 0 : 0.7, delay, ease: 'easeOut' }} /></div>;
 }
 function SoFar({ run, focus, setSpot, autoSpot }) { // the answer as clickable words: pick the spot to look at
-  const i0 = focus.index;
+  const i0 = focus.index, box = useRef();
+  useEffect(() => { // keep the highlighted word in view inside the answer box
+    const el = box.current, on = el?.querySelector('.spot.on'); if (!on) return;
+    const lh = parseFloat(getComputedStyle(el).lineHeight) || 34; // scroll by whole lines
+    el.scrollTop = Math.max(0, Math.floor((on.offsetTop - el.clientHeight / 2 + on.offsetHeight / 2) / lh) * lh);
+  }, [i0, run.gen.length]);
   return <>
-    <div className="sofar spots"><span style={{ color: 'var(--muted)' }}>Answer:</span>{' '}
+    <div className="sofar spots" ref={box}><span style={{ color: 'var(--muted)' }}>Answer:</span>{' '}
       {run.gen.map((g, i) => <button key={i} className={'spot' + (i === i0 ? ' on' : i > i0 ? ' later' : '')} onClick={() => setSpot(i)} disabled={!run.spots?.[i]}>{g.end ? '[done]' : g.text}</button>)}
     </div>
     <p className="note" style={{ margin: '0 0 14px', fontSize: 14 }}>
@@ -135,7 +140,8 @@ export function ChancesView({ run, speed, cfg, focus: f, setSpot, autoSpot }) {
 }
 
 export function WheelView({ run, speed, focus: f, setSpot, autoSpot }) {
-  const top = f.top.slice(0, 7), rest = Math.max(0, 1 - top.reduce((a, b) => a + b.q, 0));
+  // tiny chances go into "others"
+  const top = f.top.slice(0, 7).filter((t, i) => i === 0 || t.q >= 0.005), rest = Math.max(0, 1 - top.reduce((a, b) => a + b.q, 0));
   const sl = top.map((t, i) => ({ ...t, color: PAL[i % PAL.length] })); if (rest > 0.001) sl.push({ id: -1, q: rest, text: 'others', color: '#2e2953' });
   let acc = 0; sl.forEach(s => { s.a0 = acc; acc += s.q * 360; s.a1 = acc; });
   const pickTok = run.gen[f.index], pick = pickTok?.id;
@@ -151,7 +157,6 @@ export function WheelView({ run, speed, focus: f, setSpot, autoSpot }) {
   const R = 175, c = 190, pt = (ang, r) => { const t = (ang - 90) * Math.PI / 180; return [c + r * Math.cos(t), c + r * Math.sin(t)]; };
   return <>
     <p className="h">Spin: the model draws the next token by the chances (after temperature {run.temp})</p>
-    <SoFar run={run} focus={f} setSpot={setSpot} autoSpot={autoSpot} />
     <div className="wheelbox">
       <svg className="wheel" viewBox="0 0 380 380" aria-label="Chance wheel">
         <defs><filter id="wg"><feGaussianBlur stdDeviation="6" result="b" /><feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge></filter></defs>
@@ -169,6 +174,7 @@ export function WheelView({ run, speed, focus: f, setSpot, autoSpot }) {
         <path d="M176,0 L204,0 L190,30 Z" fill="#f4f2ff" filter="url(#wg)" />
       </svg>
       <div>
+        <SoFar run={run} focus={f} setSpot={setSpot} autoSpot={autoSpot} />
         <div className="bars">{sl.map((s, i) => <div key={i} className={'brow' + (landed ? (s.id === pick ? ' pick' : ' dim') : '')} style={{ gridTemplateColumns: '110px 1fr 60px' }}>
           <div className="lab">{s.id === -1 ? 'others' : <Tok text={s.text} />}</div><Bar q={s.q} color={s.color} delay={i * 0.05} /><div className="pct">{pct(s.q)}</div></div>)}</div>
         <p className="picked">{landed && pickTok && <>Landed on<br /><motion.b initial={{ scale: 0.4, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ type: 'spring', stiffness: 400, damping: 14 }}><Tok text={pickTok.text} /></motion.b></>}</p>

@@ -43,7 +43,7 @@ a { color: var(--brand-2); }
 .go { background: linear-gradient(135deg, #7c9cff, #b18cff); color: #0b0a1c; border: 0; border-radius: 12px; padding: 0 24px; font-weight: 800; cursor: pointer; white-space: nowrap; }
 .go:disabled { opacity: .4; cursor: default; }
 .presets { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.presets .lbl { font-size: 12px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-right: 4px; }
+.presets .lbl { white-space: nowrap; font-size: 12px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-right: 4px; }
 .preset { background: #1f1b3d99; border: 1px solid var(--line); border-radius: 999px; padding: 6px 14px; font-size: 14px; color: var(--text-2); cursor: pointer; transition: border-color .15s, color .15s, transform .15s; }
 .preset:hover { border-color: var(--brand); color: var(--text); transform: translateY(-1px); }
 
@@ -70,13 +70,14 @@ a { color: var(--brand-2); }
 .stage { min-width: 0; display: flex; flex-direction: column; gap: 14px; }
 .counter { font-size: 12px; color: var(--violet-2); font-weight: 800; letter-spacing: .12em; }
 .caption { font-size: 25px; font-weight: 800; line-height: 1.25; margin-top: 4px; letter-spacing: -.01em; }
-.view { position: relative; padding: 24px; min-height: 500px; overflow: hidden; }
+.view { position: relative; padding: 24px; min-height: 500px; overflow: hidden; container-type: inline-size; }
 .empty { color: var(--muted); font-size: 18px; line-height: 1.6; }
 .h { font-size: 12.5px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 0 0 12px; }
 .note { font-size: 15px; color: var(--text-2); line-height: 1.6; margin: 14px 0 0; }
 .note b { color: var(--text); }
 .split { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 24px; align-items: start; }
 .cv { width: 100%; display: block; border-radius: 14px; background: #08071a; border: 1px solid var(--line); }
+.cv.tall { width: auto; max-width: 100%; max-height: calc(100vh - 320px); min-height: 320px; margin: 0 auto; }
 .cvnote { font-size: 13px; color: var(--muted); margin: 8px 2px 0; line-height: 1.5; }
 
 /* step 0 */
@@ -118,7 +119,7 @@ a { color: var(--brand-2); }
 
 /* steps 4-6 */
 .sofar { font-family: var(--mono); font-size: 17px; background: #08071a; border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; margin: 0 0 8px; line-height: 1.5; }
-.spots { line-height: 2; }
+.spots { line-height: 2; max-height: 8.5em; overflow-y: auto; position: relative; scrollbar-width: thin; }
 .spot { font: inherit; font-family: var(--mono); background: transparent; border: 0; border-radius: 6px; padding: 2px 1px; color: var(--text); cursor: pointer; white-space: pre-wrap; }
 .spot:hover:not(:disabled) { background: #ffffff14; }
 .spot.later { color: var(--muted); opacity: .55; }
@@ -134,8 +135,9 @@ a { color: var(--brand-2); }
 .brow .tag { font-size: 13px; font-weight: 800; color: var(--green); }
 .brow.dim { opacity: .45; }
 .brow.pick .fill { background: linear-gradient(90deg, #22b07c, #3fd39b); box-shadow: 0 0 18px #3fd39baa; }
-.wheelbox { display: grid; grid-template-columns: 380px minmax(0, 1fr); gap: 26px; align-items: center; }
-.wheel { width: 380px; height: 380px; }
+.wheelbox { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 26px; align-items: start; }
+.wheel { display: block; width: clamp(200px, calc(100vh - 400px), 360px); height: auto; aspect-ratio: 1; margin: 0 auto; position: sticky; top: 16px; }
+.wheelbox .picked { min-height: 0; margin: 10px 0 0; }
 .picked { font-size: 15px; color: var(--text-2); min-height: 80px; }
 .picked b { display: inline-block; margin-top: 6px; font-family: var(--mono); font-size: 30px; color: var(--green); background: #3fd39b1f; border: 2px solid var(--green); border-radius: 12px; padding: 6px 16px; box-shadow: 0 0 24px #3fd39b66; }
 .answer { line-height: 2.3; font-size: 18px; }
@@ -179,7 +181,7 @@ footer { padding: 16px 28px 24px; font-size: 13px; color: var(--muted); line-hei
   .stepbtn small, .stepbtn::after, .loopnote { display: none; }
   .side { position: static; }
 }
-@media (max-width: 900px) { .split, .wheelbox { grid-template-columns: 1fr; } .wheel { width: 300px; height: 300px; margin: 0 auto; } }
+
 @media (max-width: 600px) {
   .top, .ask, .main, footer { padding-left: 16px; padding-right: 16px; }
   .brand h1 { font-size: 24px; }
@@ -190,3 +192,55 @@ footer { padding: 16px 28px 24px; font-size: 13px; color: var(--muted); line-hei
   .view { padding: 16px; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
+
+/* fit to the space the view really has (works for any screen) */
+@container (max-width: 860px) { .split { grid-template-columns: 1fr; } }
+@container (max-width: 640px) { .wheelbox { grid-template-columns: 1fr; } }
+
+/* laptops: steps become one row on top, so the middle gets most of the width */
+@media (max-width: 1500px) {
+  .main { grid-template-columns: minmax(0, 1fr) 290px; grid-template-areas: "rail rail" "stage side"; gap: 16px; padding-top: 10px; }
+  .rail { grid-area: rail; position: static; flex-direction: row; flex-wrap: wrap; padding: 8px; gap: 4px; }
+  .stage { grid-area: stage; }
+  .side { grid-area: side; padding: 14px; gap: 14px; }
+  .stepbtn { grid-template-columns: 30px auto; padding: 5px 10px 5px 6px; }
+  .stepbtn .n { width: 30px; height: 30px; }
+  .stepbtn small, .stepbtn::after, .loopnote { display: none; }
+  .top { padding-top: 14px; }
+  .brand h1 { font-size: 26px; }
+  .ask { gap: 8px; }
+  .presets { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; padding-bottom: 2px; }
+  .preset { white-space: nowrap; }
+  .caption { font-size: 21px; }
+  .view { padding: 18px; min-height: 420px; }
+  .ctl { height: 44px; }
+}
+@media (max-width: 1200px) {
+  .main { grid-template-columns: 1fr; grid-template-areas: "rail" "stage" "side"; }
+  .side { position: static; }
+}
+
+/* short screens (most laptops): tighter header and spacing so the steps fit without scrolling */
+@media (max-height: 860px) and (min-width: 700px) {
+  .brand p { display: none; }
+  .top { padding-top: 10px; padding-bottom: 2px; }
+  .brand h1 { font-size: 24px; }
+  .askrow { padding: 4px; }
+  .askrow input { padding: 8px 12px; font-size: 17px; }
+  .go { padding: 0 18px; }
+  .main { padding-top: 8px; }
+  .caption { font-size: 19px; }
+  .stage { gap: 10px; }
+  .view { padding: 16px; }
+  .note { font-size: 14px; margin-top: 10px; }
+  .side { gap: 12px; }
+  .say { font-size: 14px; }
+  .spots { max-height: 4.4em; font-size: 15px; }
+  .sofar { padding: 6px 12px; }
+  .brow .track { height: 22px; }
+  .brow .lab { font-size: 15px; }
+  .bars { gap: 6px; }
+  .wheelbox .sofar + .note { display: none; }
+  .picked b { font-size: 24px; padding: 4px 12px; }
+}
+@container (max-width: 640px) { .wheelbox { grid-template-columns: 1fr; } .wheel { position: static; } }
