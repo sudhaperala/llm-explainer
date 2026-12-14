@@ -6,7 +6,7 @@ import { softmaxT, topk, rng, hash, choose, entropy } from './math.js';
 env.allowLocalModels = false;
 const SYSTEM = 'You are a helpful AI assistant named SmolLM, trained by Hugging Face';
 const MAX_NEW = 60;
-const FOCUS_WINDOW = 16; // look for the least-sure token among the first 16
+const FOCUS_WINDOW = 16; // the first spot to show: the least-sure token among the first 16
 const Q_MAX = 14; // question tokens shown in the "inside" views
 
 let tok = null, model = null, imEnd = 2, eos = 2;
@@ -64,11 +64,12 @@ function insideSummary(keys, qStart, n) {
 }
 
 // The chances at one answer position, ready to draw: top 12 with their text, and every token's chance sorted high to low.
-function focusPacket(runId, index, lg, temp, soFar) {
-  const p = softmaxT(lg, temp);
+// q = chance after temperature (what the pick uses), raw = the model's own chance (temperature 1).
+function spotPacket(runId, index, lg, temp) {
+  const p = softmaxT(lg, temp), p1 = softmaxT(lg, 1);
   const sorted = Float32Array.from(p).sort().reverse();
-  const top = topk(p, 12).map(([id, q]) => ({ id, q, text: piece(id) }));
-  return [{ type: 'focus', runId, index, soFar, top, sorted }, [sorted.buffer]];
+  const top = topk(p, 12).map(([id, q]) => ({ id, q, raw: p1[id], text: piece(id) }));
+  return [{ type: 'spot', runId, index, top, sorted, h: entropy(p) }, [sorted.buffer]];
 }
 
 async function run({ runId, question, temp }) {
@@ -78,8 +79,6 @@ async function run({ runId, question, temp }) {
   const f = await forward(prompt, true);
   if (runId !== latest()) return;
   send({ type: 'prompt', runId, system: SYSTEM, promptLen: prompt.length, qTokens: qIds.map(id => ({ id, text: piece(id) })), ...insideSummary(f.keys, qStart, n) });
-  const first = Float32Array.from(row(f, f.L - 1));
-  { const [m, t] = focusPacket(runId, 0, first, temp, ''); send(m, t); }
 
   // Answer: generate() keeps a cache (fast); our processor sees each step's scores and makes the pick.
   const r = rng(hash(question) ^ Math.round(temp * 100)), t0 = performance.now(), gen = [];
@@ -93,10 +92,8 @@ async function run({ runId, question, temp }) {
       const p = softmaxT(lg, temp), id = choose(p, temp, r()), i = gen.length, end = id === imEnd || id === eos;
       gen.push({ id, text: piece(id) });
       send({ type: 'token', runId, i, id, text: piece(id), p: p[id], end, top: topk(p, 5).map(([k, q]) => ({ id: k, q, text: piece(k) })) });
-      if (i < FOCUS_WINDOW && !end && !stopped) {
-        const h = entropy(softmaxT(lg, 1));
-        if (h > bestH) { bestH = h; best = i; const [m, t] = focusPacket(runId, i, lg, temp, gen.slice(0, i).map(g => g.text).join('')); send(m, t); }
-      }
+      const [m, t] = spotPacket(runId, i, lg, temp); send(m, t);
+      if (i < FOCUS_WINDOW && !end && m.h > bestH) { bestH = m.h; best = i; send({ type: 'best', runId, index: i }); }
       if (end) stopped = true;
       d.fill(-Infinity); d[id] = 0; return logits;
     }

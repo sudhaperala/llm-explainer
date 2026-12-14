@@ -27,7 +27,7 @@ function say(step, run, cfg) {
     case 1: return `A computer can only calculate with numbers, so the text is cut into ${run.prompt.qTokens.length} tokens and each one is swapped for its number in the vocabulary. The same word always gets the same number.`;
     case 2: return `A single number says nothing about meaning, so each token becomes a long list of numbers (${cfg.hidden} here, many thousands in big models). The list is then reworked ${L} times, once per layer. At each layer, attention lets every token look at the tokens before it.`;
     case 3: return run.imp?.length ? `"${run.imp.reduce((a, b) => (a.share > b.share ? a : b)).text}" steers the answer most. Try your own question: the key word usually wins, while small words like "the" matter little. This is what attention learns to do, without anyone telling it where to look.` : 'The page is re-running the model with each word of your question removed, to measure which ones change the answer most.';
-    case 4: return `The last layer gives a score to every one of the ${cfg.vocab.toLocaleString()} tokens, and the scores become chances that add up to 100%. The model never looks an answer up; it only has these chances. That is why small models can state wrong facts confidently.`;
+    case 4: return `The last layer gives a score to every one of the ${cfg.vocab.toLocaleString()} tokens, and the scores become chances that add up to 100%. The model never looks an answer up; it only has these chances. That is why small models can state wrong facts confidently. Click any word of the answer to see the chances at that spot.`;
     case 5: return run.temp === 0 ? 'With temperature 0 the model always takes the top token, so the same question always gets the same answer. Raise the temperature and ask again to see the answer change.' : 'The model draws one token at random, weighted by the chances. Likely tokens come up often, unlikely ones sometimes. That is why the same question can get different answers.';
     default: return `The picked token is added to the text and steps 1–5 run again: ${run.gen.length} times for this answer${run.secs ? `, in ${run.secs.toFixed(1)} seconds on your computer` : ''}. It stops when the model picks the "end" marker. Green tokens were easy; pink ones were close calls.`;
   }
@@ -48,6 +48,7 @@ export default function App() {
   const [temp, setTemp] = useState(0.4);
   const [layer, setLayer] = useState(0);
   const [sel, setSel] = useState(-1);
+  const [spot, setSpot] = useState(-1); // which answer token steps 4 and 5 look at (-1 = the least-sure one)
   const model = MODELS[modelKey];
   const lastQ = useRef(PRESETS[0]), tempRef = useRef(temp);
   tempRef.current = temp;
@@ -60,7 +61,7 @@ export default function App() {
   const startRun = useCallback((question, keepStep) => {
     question = (question || '').trim(); if (!question || !worker.current) return;
     const id = ++runSeq.current; lastQ.current = question;
-    setQ(question); setSel(-1); if (keepStep === undefined) { setStepRaw(0); setPlaying(false); }
+    setQ(question); setSel(-1); setSpot(-1); if (keepStep === undefined) { setStepRaw(0); setPlaying(false); }
     setRun({ id, question, temp: tempRef.current, gen: [], done: false });
     if (!flag.current && busyRef.current) { // no shared number (e.g. Safari): restart the worker so the old answer stops; it reloads the model from the browser cache
       makeWorker.current(); return;
@@ -86,10 +87,11 @@ export default function App() {
     const onMsg = ({ data: m }) => {
       if (m.type === 'done' || m.type === 'imp' || m.type === 'runError') { if (m.type !== 'done') busyRef.current = false; }
       if (m.type === 'progress') setStatus({ state: 'loading', text: `Downloading the model… ${(m.loaded / 1e6).toFixed(0)} of ${(m.total / 1e6).toFixed(0)} MB`, pct: 100 * m.loaded / m.total });
-      else if (m.type === 'ready') { setCfg(m.cfg); setLayer(0); setStatus({ state: 'ready', text: `Model ready, running on your computer${flag.current ? ` (${Math.min(4, Math.ceil((navigator.hardwareConcurrency || 2) / 2))} cores)` : ''}`, pct: 100 }); window.__ready = true; startRun(lastQ.current, 0); }
+      else if (m.type === 'ready') { setCfg(m.cfg); setLayer(0); setStatus({ state: 'ready', text: 'Model ready, running on your computer', pct: 100 }); window.__ready = true; startRun(lastQ.current, 0); }
       else if (m.type === 'error') { setStatus({ state: 'error', text: 'The model could not load: ' + m.message }); window.__error = m.message; }
       else if (m.type === 'prompt') upd(m.runId, r => ({ ...r, prompt: m, inside: { heat: m.heat, tower: m.tower } }));
-      else if (m.type === 'focus') upd(m.runId, r => ({ ...r, focus: m }));
+      else if (m.type === 'spot') upd(m.runId, r => { const spots = r.spots ? r.spots.slice() : []; spots[m.index] = m; return { ...r, spots }; });
+      else if (m.type === 'best') upd(m.runId, r => ({ ...r, best: m.index }));
       else if (m.type === 'token') upd(m.runId, r => ({ ...r, gen: [...r.gen, m] }));
       else if (m.type === 'done') upd(m.runId, r => ({ ...r, done: true, secs: m.secs }));
       else if (m.type === 'imp') upd(m.runId, r => ({ ...r, imp: m.imp }));
@@ -131,6 +133,8 @@ export default function App() {
   const ready = status.state === 'ready', busy = run && !(run.imp && run.done);
   const View = VIEWS[step];
   const needFocus = step === 4 || step === 5;
+  const spotIdx = run?.spots ? (spot >= 0 && run.spots[spot] ? spot : run.best ?? 0) : -1;
+  const focus = spotIdx >= 0 ? run.spots[spotIdx] : null;
   const kv = (k, v) => <div className="kv" key={k}><span>{k}</span><b>{v}</b></div>;
 
   return <>
@@ -165,9 +169,9 @@ export default function App() {
         <div className="view card">
           {!ok ? <p className="empty">The model runs inside your browser. Nothing you type leaves your computer.<br />The first visit downloads the model once (about {model.mb} MB); after that it loads from the browser's cache.{ready && run && <><br /><br />Reading your question…</>}</p>
             : <AnimatePresence mode="wait">
-              <motion.div key={step + ':' + run.id} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.3 }}>
-                {needFocus && !run.focus ? <p className="empty">Working out the chances…</p>
-                  : <View run={run} cfg={cfg} model={model} speed={speed} layer={Math.min(layer, cfg.layers - 1)} setLayer={setLayer} sel={sel} setSel={setSel} />}
+              <motion.div key={step + ':' + run.id + (needFocus ? ':' + spotIdx : '')} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.3 }}>
+                {needFocus && !focus ? <p className="empty">Working out the chances…</p>
+                  : <View run={run} cfg={cfg} model={model} speed={speed} layer={Math.min(layer, cfg.layers - 1)} setLayer={setLayer} sel={sel} setSel={setSel} focus={focus} setSpot={setSpot} />}
                 {run.error && <p className="note" style={{ color: 'var(--pink)' }}>Something went wrong while the model was running: {run.error}</p>}
               </motion.div>
             </AnimatePresence>}

@@ -118,6 +118,13 @@ a { color: var(--brand-2); }
 
 /* steps 4-6 */
 .sofar { font-family: var(--mono); font-size: 17px; background: #08071a; border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; margin: 0 0 8px; line-height: 1.5; }
+.spots { line-height: 2; }
+.spot { font: inherit; font-family: var(--mono); background: transparent; border: 0; border-radius: 6px; padding: 2px 1px; color: var(--text); cursor: pointer; white-space: pre-wrap; }
+.spot:hover:not(:disabled) { background: #ffffff14; }
+.spot.later { color: var(--muted); opacity: .55; }
+.spot.on { background: #3fd39b26; color: var(--green); outline: 2px solid var(--green); box-shadow: 0 0 14px #3fd39b55; }
+.brow.head { font-size: 12px; font-weight: 700; color: var(--muted); margin-bottom: 4px; }
+.brow .raw { font-size: 14px; font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums; }
 .bars { display: flex; flex-direction: column; gap: 8px; }
 .brow { display: grid; grid-template-columns: 150px 1fr 64px 76px; align-items: center; gap: 10px; transition: opacity .4s; }
 .brow .lab { font-family: var(--mono); font-size: 16px; text-align: right; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
