@@ -77,7 +77,8 @@ export default function App() {
   const [temp, setTemp] = useState(0.4);
   const [layer, setLayer] = useState(0);
   const [sel, setSel] = useState(-1);
-  const [spot, setSpot] = useState(-1); // which answer token steps 4 and 5 look at (-1 = the least-sure one)
+  const [spot, setSpot] = useState(-1); // which answer token steps 4 and 5 look at (-1 = the key word)
+  const [rolling, setRolling] = useState(false); // walking through every answer word, one by one
   const model = MODELS[modelKey];
   const lastQ = useRef(PRESETS[0]), tempRef = useRef(temp);
   tempRef.current = temp;
@@ -90,7 +91,7 @@ export default function App() {
   const startRun = useCallback((question, keepStep) => {
     question = (question || '').trim(); if (!question || !worker.current) return;
     const id = ++runSeq.current; lastQ.current = question;
-    setQ(question); setSel(-1); setSpot(-1); if (keepStep === undefined) { setStepRaw(0); setPlaying(false); }
+    setQ(question); setSel(-1); setSpot(-1); setRolling(false); if (keepStep === undefined) { setStepRaw(0); setPlaying(false); }
     setRun({ id, question, temp: tempRef.current, gen: [], done: false });
     if (!flag.current && busyRef.current) { // no shared number (e.g. Safari): restart the worker so the old answer stops; it reloads the model from the browser cache
       makeWorker.current(); return;
@@ -136,7 +137,7 @@ export default function App() {
   }, [modelKey]);
 
   const ok = !!run?.prompt;
-  const setStep = useCallback(i => { setStepRaw(Math.max(0, Math.min(6, i))); setSel(-1); }, []);
+  const setStep = useCallback(i => { setStepRaw(Math.max(0, Math.min(6, i))); setSel(-1); setRolling(false); }, []);
   useEffect(() => { // autoplay through the steps
     if (!playing) return;
     if (step >= 6) { setPlaying(false); return; }
@@ -165,6 +166,14 @@ export default function App() {
   const autoSpot = run?.spots ? keySpot(run) : -1;
   const spotIdx = run?.spots ? (spot >= 0 && run.spots[spot] ? spot : autoSpot) : -1;
   const focus = spotIdx >= 0 ? run.spots[spotIdx] : null;
+  useEffect(() => { // roll through the answer: next word after a pause (longer on the wheel, so each spin can finish)
+    if (!rolling || spotIdx < 0) return;
+    const last = (run.gen.length || 1) - 1;
+    if (spotIdx >= last) { setRolling(false); return; }
+    const t = setTimeout(() => setSpot(spotIdx + 1), (step === 5 ? 6000 : 1800) / speed);
+    return () => clearTimeout(t);
+  }, [rolling, spotIdx, speed, step, run]);
+  const roll = on => { if (on) { setPlaying(false); setSpot(0); } setRolling(on); };
   const kv = (k, v) => <div className="kv" key={k}><span>{k}</span><b>{v}</b></div>;
 
   return <>
@@ -199,9 +208,9 @@ export default function App() {
         <div className="view card">
           {!ok ? <p className="empty">The model runs inside your browser. Nothing you type leaves your computer.<br />The first visit downloads the model once (about {model.mb} MB); after that it loads from the browser's cache.{ready && run && <><br /><br />Reading your question…</>}</p>
             : <AnimatePresence mode="wait">
-              <motion.div key={step + ':' + run.id + (needFocus ? ':' + spotIdx : '')} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.3 }}>
+              <motion.div key={step + ':' + run.id} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.3 }}>
                 {needFocus && !focus ? <p className="empty">Working out the chances…</p>
-                  : <View run={run} cfg={cfg} model={model} speed={speed} layer={Math.min(layer, cfg.layers - 1)} setLayer={setLayer} sel={sel} setSel={setSel} focus={focus} setSpot={setSpot} autoSpot={autoSpot} />}
+                  : <View run={run} cfg={cfg} model={model} speed={speed} layer={Math.min(layer, cfg.layers - 1)} setLayer={setLayer} sel={sel} setSel={setSel} focus={focus} setSpot={i => { setRolling(false); setSpot(i); }} autoSpot={autoSpot} rolling={rolling} roll={roll} />}
                 {run.error && <p className="note" style={{ color: 'var(--pink)' }}>Something went wrong while the model was running: {run.error}</p>}
               </motion.div>
             </AnimatePresence>}

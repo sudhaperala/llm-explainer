@@ -12,7 +12,7 @@ export function Tok({ text }) { // a token, with a leading space shown as a cyan
 function Bar({ q, color, delay = 0 }) {
   return <div className="track"><motion.div className="fill" style={color ? { background: color } : null} initial={{ width: 0 }} animate={{ width: `${q * 100}%` }} transition={{ duration: RM ? 0 : 0.7, delay, ease: 'easeOut' }} /></div>;
 }
-function SoFar({ run, focus, setSpot, autoSpot }) { // the answer as clickable words: pick the spot to look at
+function SoFar({ run, focus, setSpot, autoSpot, rolling, roll }) { // the answer as clickable words: pick the spot to look at
   const i0 = focus.index, box = useRef();
   useEffect(() => { // keep the highlighted word in view inside the answer box
     const el = box.current, on = el?.querySelector('.spot.on'); if (!on) return;
@@ -22,6 +22,10 @@ function SoFar({ run, focus, setSpot, autoSpot }) { // the answer as clickable w
   return <>
     <div className="sofar spots" ref={box}><span style={{ color: 'var(--muted)' }}>Answer:</span>{' '}
       {run.gen.map((g, i) => <button key={i} className={'spot' + (i === i0 ? ' on' : i > i0 ? ' later' : '')} onClick={() => setSpot(i)} disabled={!run.spots?.[i]}>{g.end ? '[done]' : g.text}</button>)}
+    </div>
+    <div className="rollrow">
+      <button className={'ctl roll' + (rolling ? ' on' : '')} onClick={() => roll(!rolling)}>{rolling ? '■ Stop' : '▶ Roll through all words'}</button>
+      {rolling && <span className="rollinfo">word {i0 + 1} of {run.gen.length}</span>}
     </div>
     <p className="note" style={{ margin: '0 0 14px', fontSize: 14 }}>
       Showing the chances just before token {i0 + 1}{autoSpot === i0 ? ', the key word of the answer' : ''}: the model has only read the text before the highlighted word. <b>Click any word above</b> to look at another spot.
@@ -121,12 +125,12 @@ export function ImportanceView({ run, speed }) {
   </div>;
 }
 
-export function ChancesView({ run, speed, cfg, focus: f, setSpot, autoSpot }) {
+export function ChancesView({ run, speed, cfg, focus: f, setSpot, autoSpot, rolling, roll }) {
   const top = f.top.slice(0, 8), rest = Math.max(0, 1 - top.reduce((a, b) => a + b.q, 0)), picked = run.gen[f.index]?.id;
   return <div className="split">
     <div>
       <p className="h">Chances for the next token</p>
-      <SoFar run={run} focus={f} setSpot={setSpot} autoSpot={autoSpot} />
+      <SoFar run={run} focus={f} setSpot={setSpot} autoSpot={autoSpot} rolling={rolling} roll={roll} />
       <div className="brow head"><div /><div>after temperature {run.temp} (used for the pick)</div><div /><div className="raw">raw</div></div>
       <div className="bars">{top.map((t, i) => <div className="brow" key={i}><div className="lab"><Tok text={t.text} /></div><Bar q={t.q} delay={i * 0.05} /><div className="pct">{pct(t.q)}</div><div className="raw">{pct(t.raw)}{t.id === picked ? <span className="tag"> ✓</span> : ''}</div></div>)}</div>
       {(() => { const w = f.top.find(t => t.id === picked); return w && picked !== top[0].id
@@ -139,7 +143,7 @@ export function ChancesView({ run, speed, cfg, focus: f, setSpot, autoSpot }) {
   </div>;
 }
 
-export function WheelView({ run, speed, focus: f, setSpot, autoSpot }) {
+export function WheelView({ run, speed, focus: f, setSpot, autoSpot, rolling, roll }) {
   // tiny chances go into "others"
   const top = f.top.slice(0, 7).filter((t, i) => i === 0 || t.q >= 0.005), rest = Math.max(0, 1 - top.reduce((a, b) => a + b.q, 0));
   const sl = top.map((t, i) => ({ ...t, color: PAL[i % PAL.length] })); if (rest > 0.001) sl.push({ id: -1, q: rest, text: 'others', color: '#2e2953' });
@@ -187,7 +191,7 @@ export function WheelView({ run, speed, focus: f, setSpot, autoSpot }) {
         <path d="M176,0 L204,0 L190,30 Z" fill="#f4f2ff" filter="url(#wg)" />
       </svg>
       <div>
-        <SoFar run={run} focus={f} setSpot={setSpot} autoSpot={autoSpot} />
+        <SoFar run={run} focus={f} setSpot={setSpot} autoSpot={autoSpot} rolling={rolling} roll={roll} />
         <div className="brow head wcols"><div /><div>chance</div><div /><div>vs. the picked word</div>{sims && <div>won in 100 spins</div>}</div>
         <div className="bars">{sl.map((s, i) => <div key={i} className={'brow wcols' + (landed ? (s.id === pick ? ' pick' : ' dim') : '') + (sims ? ' sims' : '')}>
           <div className="lab">{s.id === -1 ? 'others' : <Tok text={s.text} />}</div><Bar q={s.q} color={s.color} delay={i * 0.05} /><div className="pct">{pct(s.q)}</div>

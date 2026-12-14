@@ -124,6 +124,10 @@ a { color: var(--brand-2); }
 .spot:hover:not(:disabled) { background: #ffffff14; }
 .spot.later { color: var(--muted); opacity: .55; }
 .spot.on { background: #3fd39b26; color: var(--green); outline: 2px solid var(--green); box-shadow: 0 0 14px #3fd39b55; }
+.rollrow { display: flex; align-items: center; gap: 12px; margin: 0 0 8px; }
+.ctl.roll { height: 36px; padding: 0 14px; font-size: 14px; }
+.ctl.roll.on { background: linear-gradient(135deg, #7c9cff, #b18cff); color: #0b0a1c; border: 0; }
+.rollinfo { font-size: 13px; font-weight: 700; color: var(--violet-2); font-variant-numeric: tabular-nums; }
 .brow.head { font-size: 12px; font-weight: 700; color: var(--muted); margin-bottom: 4px; }
 .brow .raw { font-size: 14px; font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums; }
 .bars { display: flex; flex-direction: column; gap: 8px; }
