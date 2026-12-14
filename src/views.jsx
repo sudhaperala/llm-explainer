@@ -60,6 +60,7 @@ export function InsideView({ run, layer, setLayer, speed, model }) {
         <p className="h" style={{ margin: 0 }}>Layer {layer + 1} of {NL}: real numbers per token</p>
         <div className="seg">{[0, Math.floor(NL / 2) - 1, NL - 1].map(l => <button key={l} aria-pressed={layer === l} onClick={() => setLayer(l)}>Layer {l + 1}</button>)}</div>
       </div>
+      <p className="note" style={{ margin: '0 0 12px', fontSize: 14 }}>All {NL} layers always run, one after another, for every token. These buttons (or a click on the tower) only choose which depth you look at: <b>start</b>, <b>middle</b> or <b>end</b>.</p>
       <div className="heat" style={{ gridTemplateColumns: '110px repeat(24, 1fr)' }} key={layer}>
         {rows.map((r, j) => [
           <div className="rl" key={'l' + j}><Tok text={qt[j].text} /></div>,
