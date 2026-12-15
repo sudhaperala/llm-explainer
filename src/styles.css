@@ -256,3 +256,12 @@ footer { padding: 16px 28px 24px; font-size: 13px; color: var(--muted); line-hei
   .picked b { font-size: 24px; padding: 4px 12px; }
 }
 @container (max-width: 640px) { .wheelbox { grid-template-columns: 1fr; } .wheel { position: static; } }
+
+/* page tabs */
+.tabs { display: flex; gap: 6px; padding: 14px 28px 0; flex-wrap: wrap; }
+.tabs a { text-decoration: none; color: var(--text-2); font-weight: 700; font-size: 14px; padding: 8px 16px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); backdrop-filter: blur(8px); }
+.tabs a:hover { border-color: var(--brand); color: var(--text); }
+.tabs a[aria-current="page"] { background: linear-gradient(135deg, #7c9cff, #b18cff); color: #0b0a1c; border-color: transparent; }
+.newtag { font-size: 11px; font-weight: 800; background: var(--green); color: #0b0a1c; border-radius: 6px; padding: 1px 6px; margin-left: 4px; vertical-align: 1px; }
+@media (max-width: 600px) { .tabs { padding: 12px 16px 0; } }
+@media (max-height: 860px) and (min-width: 700px) { .tabs { padding-top: 8px; } .tabs a { padding: 5px 14px; } }
