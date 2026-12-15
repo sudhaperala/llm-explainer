@@ -1,6 +1,6 @@
 /* RAG page: flat, step-by-step explainer look */
 .r2 { --bg: #0c0d10; --p1: #14161b; --p2: #1a1c22; --ln: #2b2f37; --ln2: #3a3f4a; --tx: #f3f4f6; --mu: #9aa1ad; --blue: #1ea7e8; --green: #2ec27e; --red: #e5484d; --amber: #e3b62c;
-  background: var(--bg); color: var(--tx); min-height: calc(100vh - 50px); display: flex; flex-direction: column; font-family: Inter, 'Segoe UI', system-ui, sans-serif; }
+  background: transparent; color: var(--tx); min-height: calc(100vh - 50px); display: flex; flex-direction: column; font-family: Inter, 'Segoe UI', system-ui, sans-serif; }
 .r2 a { color: var(--blue); }
 .r2top { display: flex; align-items: baseline; gap: 18px; flex-wrap: wrap; padding: 16px 28px 14px; border-bottom: 1px solid #1f2228; }
 .r2top h1 { margin: 0; font-size: 22px; color: var(--blue); font-weight: 700; }
@@ -181,3 +181,9 @@
 .cvn b { color: #fff; }
 @media (max-width: 1100px) { .match { grid-template-columns: 1fr; } }
 @media (max-width: 600px) { .grid384 { grid-template-columns: repeat(24, 1fr); } .grid384 i { width: auto; aspect-ratio: 1; height: auto; } .qvals { flex-direction: column; } }
+
+/* the moving network shows through; panels stay readable */
+.r2 { --p1: #14161bd9; --p2: #1a1c22e6; }
+.r2top, .r2foot { background: #0c0d10b3; backdrop-filter: blur(6px); }
+.r2side { background: #0c0d10c7; backdrop-filter: blur(8px); }
+.r2 .sbox, .r2 .doc, .r2 .piece, .r2 .pline, .r2 .src, .r2 .stats2, .r2 .say2, .r2 .check, .r2 .qchip, .r2 .chead { backdrop-filter: blur(4px); }

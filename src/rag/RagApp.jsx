@@ -2,7 +2,7 @@
 // steps on the left, one picture in the middle, the player on the right).
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { RM } from '../canvases.jsx';
+import { RM, Background } from '../canvases.jsx';
 import { chunk, PAGES, SHOP } from './docs.js';
 import { runAgent, words as contentWords } from './agent.js';
 import REC from './recorded.json';
@@ -304,6 +304,7 @@ export default function RagApp() {
     <Plan ex={ex} run={run} />, <EmbedQ run={run} />, <Match run={run} />, <Retrieve run={run} />, <Augment ex={ex} run={run} />, <Generate run={run} />, <Answer ex={ex} run={run} />][step];
 
   return <div className="r2">
+    <div className="glow-a" /><div className="glow-b" /><Background />
     <header className="r2top"><h1>How RAG answers from your own documents</h1><span className="r2ex">One example, start to finish: the help desk of {SHOP}, a made-up online shop</span></header>
     <div className="r2main">
       <section className="r2stage">
