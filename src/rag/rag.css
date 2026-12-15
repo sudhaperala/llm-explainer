@@ -181,6 +181,7 @@
 @container (max-width: 560px) { .brow3 { grid-template-columns: minmax(0, 1fr) 70px 46px; } .brow3 .kw { display: none; } .mrow { grid-template-columns: 56px repeat(6, 1fr); } .mrow em { display: none; } }
 
 @media (min-width: 1501px) { .presets.big { flex-wrap: wrap; } .presets.big .lbl { width: 100%; } }
+@media (max-width: 700px) { .presets.big { flex-wrap: wrap; overflow: visible; } .presets.big .lbl { width: 100%; white-space: normal; } .presets.big .preset { white-space: normal; text-align: left; } }
 .preset.on { border-color: var(--green); color: var(--text); background: #3fd39b1f; box-shadow: 0 0 14px #3fd39b44; }
 .side .check1 { margin-top: -4px; }
 
