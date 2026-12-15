@@ -188,3 +188,10 @@
 .r2side { background: #0c0d10c7; backdrop-filter: blur(8px); }
 .r2 .sbox, .r2 .doc, .r2 .piece, .r2 .pline, .r2 .src, .r2 .stats2, .r2 .say2, .r2 .check, .r2 .qchip, .r2 .chead { backdrop-filter: blur(4px); }
 .flowbg { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: -1; pointer-events: none; }
+
+/* label boxes: deep navy instead of black */
+.r2 { --p1: rgba(21, 31, 56, 0.86); --p2: rgba(28, 41, 72, 0.9); --ln: #2c3b60; --ln2: #3a4b77; --mu: #a6b2cc; }
+.r2top, .r2foot { background: rgba(13, 20, 38, 0.8); border-color: #22304f; }
+.r2side { background: rgba(13, 20, 38, 0.82); border-color: #22304f; }
+.r2 .seg3 { background: rgba(10, 16, 32, 0.9); }
+.r2 .aibox { background: #13284a; }
