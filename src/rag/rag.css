@@ -187,3 +187,4 @@
 .r2top, .r2foot { background: #0c0d10b3; backdrop-filter: blur(6px); }
 .r2side { background: #0c0d10c7; backdrop-filter: blur(8px); }
 .r2 .sbox, .r2 .doc, .r2 .piece, .r2 .pline, .r2 .src, .r2 .stats2, .r2 .say2, .r2 .check, .r2 .qchip, .r2 .chead { backdrop-filter: blur(4px); }
+.flowbg { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: -1; pointer-events: none; }

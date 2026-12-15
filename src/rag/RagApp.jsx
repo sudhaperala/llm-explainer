@@ -2,7 +2,7 @@
 // steps on the left, one picture in the middle, the player on the right).
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { RM, Background } from '../canvases.jsx';
+import { RM } from '../canvases.jsx';
 import { chunk, PAGES, SHOP } from './docs.js';
 import { runAgent, words as contentWords } from './agent.js';
 import REC from './recorded.json';
@@ -269,6 +269,43 @@ const SAY = [
 ];
 const DUR = [7000, 6000, 6500, 7500, 6000, 8500, 10500, 8500, 7000, 0, 8000]; // the generate step's length depends on the answer
 
+// Background: streams of data flowing along smooth curves, in the help pages' colours, with a few drifting values.
+function FlowField() {
+  const ref = useRef();
+  useEffect(() => {
+    const cv = ref.current, g = cv.getContext('2d'), dpr = Math.min(devicePixelRatio || 1, 2), cols = PAGES.map(p => p.color);
+    let W = 0, H = 0, id = 0; const mouse = { x: -1e4, y: -1e4 };
+    const size = () => { W = innerWidth; H = innerHeight; cv.width = W * dpr; cv.height = H * dpr; g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = '#0c0d10'; g.fillRect(0, 0, W, H); };
+    size();
+    const N = Math.round(Math.min(600, Math.max(220, (W * H) / 3200)));
+    const spawn = (p = {}) => Object.assign(p, { x: Math.random() * W, y: Math.random() * H, life: 120 + Math.random() * 260, c: cols[(Math.random() * cols.length) | 0], num: Math.random() < 0.035 ? (Math.random() * 0.6 - 0.1).toFixed(2) : null });
+    const ps = Array.from({ length: N }, () => spawn());
+    const onMove = e => { mouse.x = e.clientX; mouse.y = e.clientY; };
+    addEventListener('resize', size); addEventListener('pointermove', onMove);
+    const t0 = performance.now();
+    const draw = now => {
+      const t = (now - t0) / 1000;
+      g.fillStyle = 'rgba(12,13,16,0.06)'; g.fillRect(0, 0, W, H); // old strokes fade into trails
+      g.lineWidth = 1.7; g.font = '600 11px ui-monospace, Consolas, monospace';
+      for (const p of ps) {
+        const a = Math.sin(p.x * 0.0021 + t * 0.12) * 1.7 + Math.cos(p.y * 0.0027 - t * 0.09) * 1.7 + 0.35; // the flow direction here
+        let vx = Math.cos(a) * 1.05 + 0.35, vy = Math.sin(a) * 1.05;
+        const dx = p.x - mouse.x, dy = p.y - mouse.y, d = Math.hypot(dx, dy);
+        if (d < 130 && d > 1) { vx += (dx / d) * 2.2 * (1 - d / 130); vy += (dy / d) * 2.2 * (1 - d / 130); }
+        if (p.num) { vx *= 0.25; vy *= 0.25; } // values drift slowly, so they stay readable
+        const ox = p.x, oy = p.y; p.x += vx; p.y += vy; p.life--;
+        if (p.num) { if (((now / 16) | 0) % 6 === 0) { g.fillStyle = p.c + '55'; g.fillText(p.num, p.x, p.y); } }
+        else { g.strokeStyle = p.c + 'cc'; g.beginPath(); g.moveTo(ox, oy); g.lineTo(p.x, p.y); g.stroke(); }
+        if (p.life < 0 || p.x < -20 || p.x > W + 20 || p.y < -20 || p.y > H + 20) spawn(p);
+      }
+      if (!RM) id = requestAnimationFrame(draw);
+    };
+    if (RM) { for (let i = 0; i < 120; i++) draw(t0 + i * 16); } else id = requestAnimationFrame(draw);
+    return () => { cancelAnimationFrame(id); removeEventListener('resize', size); removeEventListener('pointermove', onMove); };
+  }, []);
+  return <canvas ref={ref} className="flowbg" aria-hidden="true" />;
+}
+
 const Icon = ({ d }) => <svg viewBox="0 0 24 24"><path fill="currentColor" d={d} /></svg>;
 
 export default function RagApp() {
@@ -304,7 +341,7 @@ export default function RagApp() {
     <Plan ex={ex} run={run} />, <EmbedQ run={run} />, <Match run={run} />, <Retrieve run={run} />, <Augment ex={ex} run={run} />, <Generate run={run} />, <Answer ex={ex} run={run} />][step];
 
   return <div className="r2">
-    <div className="glow-a" /><div className="glow-b" /><Background />
+    <FlowField />
     <header className="r2top"><h1>How RAG answers from your own documents</h1><span className="r2ex">One example, start to finish: the help desk of {SHOP}, a made-up online shop</span></header>
     <div className="r2main">
       <section className="r2stage">
