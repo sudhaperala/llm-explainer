@@ -13,6 +13,10 @@ every token, the pick, and the full answer token by token.
 
 ## Second tab: how RAG works (`#/rag`)
 
+It opens on **Pipeline**: the whole RAG flow in one diagram (help pages → chunk → embed → vector store, then question →
+embed → search → prompt → AI → answer), with dots as the data flowing box by box, and a switch between With RAG,
+No RAG and Nothing found. The **Step by step** tab then walks through one example:
+
 One example from start to finish: "Do you deliver to Australia?" asked to the help desk of a made-up shop (Brightcart).
 Asked alone, the AI says "Yes" (wrong). Then, step by step: the help pages, the pieces they are cut into, each piece's
 values (embeddings), the agent's search plan, the question turned into its own 384 values, the match (the two lists

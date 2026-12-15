@@ -6,6 +6,7 @@ import { RM } from '../canvases.jsx';
 import { chunk, PAGES, SHOP } from './docs.js';
 import { runAgent, words as contentWords } from './agent.js';
 import REC from './recorded.json';
+import Pipeline from './Pipeline.jsx';
 import './rag.css';
 
 const OPTS = { topK: 2, minScore: 0.5 }; // the settings the runs were recorded with
@@ -309,6 +310,7 @@ function FlowField() {
 const Icon = ({ d }) => <svg viewBox="0 0 24 24"><path fill="currentColor" d={d} /></svg>;
 
 export default function RagApp() {
+  const [view, setView] = useState('pipeline'); // the overview first, then the detail
   const [exI, setExI] = useState(0), ex = EXAMPLES[exI];
   const [runs, setRuns] = useState({});
   const [step, setStep] = useState(0);
@@ -319,15 +321,15 @@ export default function RagApp() {
   const answerKey = useMemo(() => { const k = run?.kept?.[0]; return k !== undefined ? STORE.chunks[k].text : null; }, [run]);
   const dur = step === 9 ? (run?.kept?.length ? 2500 + run.final.text.split(/\s+/).length * 420 + 3500 : 5000) : DUR[step];
   useEffect(() => {
-    if (!playing || !run) return;
+    if (!playing || !run || view !== 'steps') return;
     if (step >= LAST) { setPlaying(false); return; }
     const t = setTimeout(() => setStep(s => s + 1), dur / speed); return () => clearTimeout(t);
-  }, [playing, step, speed, run, dur]);
+  }, [playing, step, speed, run, dur, view]);
   const go = useCallback(i => { setPlaying(false); setStep(Math.max(0, Math.min(LAST, i))); }, []);
   useEffect(() => {
-    const k = e => { if (e.key === 'ArrowRight') go(step + 1); else if (e.key === 'ArrowLeft') go(step - 1); else if (e.key === ' ') { e.preventDefault(); setPlaying(p => !p); } };
+    const k = e => { if (view !== 'steps') return; if (e.key === 'ArrowRight') go(step + 1); else if (e.key === 'ArrowLeft') go(step - 1); else if (e.key === ' ') { e.preventDefault(); setPlaying(p => !p); } };
     addEventListener('keydown', k); return () => removeEventListener('keydown', k);
-  }, [step, go]);
+  }, [step, go, view]);
   const pick = i => { setExI(i); setStep(0); setPlaying(true); };
   const kv = (k, v) => <div className="kv" key={k}><span>{k}</span><b>{v}</b></div>;
   const best = run?.searches?.[0]?.res[0];
@@ -342,8 +344,9 @@ export default function RagApp() {
 
   return <div className="r2">
     <FlowField />
-    <header className="r2top"><h1>How RAG answers from your own documents</h1><span className="r2ex">One example, start to finish: the help desk of {SHOP}, a made-up online shop</span></header>
-    <div className="r2main">
+    <header className="r2top"><h1>How RAG answers from your own documents</h1><span className="r2ex">The help desk of {SHOP}, a made-up online shop</span>
+      <div className="r2tabs" role="tablist">{[['pipeline', 'Pipeline'], ['steps', 'Step by step']].map(([k, t]) => <button key={k} role="tab" aria-selected={view === k} onClick={() => { setView(k); if (k === 'steps') { setStep(0); setPlaying(true); } }}>{t}</button>)}</div></header>
+    {view === 'pipeline' ? <Pipeline runs={runs} store={STORE} /> : <div className="r2main">
       <section className="r2stage">
         <div className="r2head"><h2>{run ? headline(step, run) : 'Loading…'}</h2><span className="r2count">{step} / {LAST}</span></div>
         <div className="r2body">
@@ -378,7 +381,7 @@ export default function RagApp() {
         </div>
         <div className="say2">{SAY[step]}</div>
       </aside>
-    </div>
+    </div>}
     <footer className="r2foot">Real outputs, recorded on {REC.recorded}: the meaning model <a href="https://huggingface.co/Xenova/all-MiniLM-L6-v2" target="_blank" rel="noopener">all-MiniLM-L6-v2</a> and the chat model <a href="https://huggingface.co/onnx-community/Qwen3-0.6B-ONNX" target="_blank" rel="noopener">Qwen3-0.6B</a> ran this exact agent once; the page replays what they produced. {SHOP} is made up.</footer>
   </div>;
 }
