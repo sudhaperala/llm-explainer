@@ -16,10 +16,11 @@ const EXAMPLES = [
 ];
 const STEPS = [
   ['Documents', "the shop's help pages"], ['Chunks', 'pages cut into pieces'], ['Embeddings', 'a list of values per piece'],
-  ['Plan', 'the agent picks a search', 'AI'], ['Retrieve', 'closest meaning wins'], ['Augment', 'pieces go into the prompt'],
+  ['Plan', 'the agent picks a search', 'AI'], ['Embed the question', 'the question becomes values'], ['Match', 'compare the values'],
+  ['Retrieve', 'keep the closest pieces'], ['Augment', 'pieces go into the prompt'],
   ['Generate', 'the answer, word by word', 'AI'], ['Check & answer', 'rules check, then send'],
 ];
-const LAST = STEPS.length; // steps 0 (the problem) .. 8
+const LAST = STEPS.length; // steps 0 (the problem) .. 10
 
 // The store and a finished run, rebuilt from the recording (same agent code, the models' real outputs).
 const STORE = (() => { const chunks = chunk('paragraph', false); return { key: 'paragraph', chunks, vecs: REC.indexes.paragraph.vecs.map(v => Float32Array.from(v)), toks: REC.indexes.paragraph.toks }; })();
@@ -96,6 +97,65 @@ function Plan({ ex, run }) {
     <motion.div className="aibox small" {...fade(0.8)}>AI plans<small>what to search for</small></motion.div>
     <motion.div className="arrowr" {...fade(1.2)}>→</motion.div>
     <div className="qstack">{run.plan.queries.map((q, i) => <motion.div key={i} className="schip" {...fade(1.5 + i * 0.4)}>🔎 {q}</motion.div>)}</div>
+  </div>;
+}
+function EmbedQ({ run }) { // the question goes through the same meaning model as the pieces
+  const s = run.searches[0], toks = s.toks || [], v = s.qvec;
+  let mx = 1e-6; for (const x of v) mx = Math.max(mx, Math.abs(x));
+  const t0 = 0.6, t1 = t0 + toks.length * 0.18 + 0.4, t2 = t1 + 0.8;
+  return <div className="embq">
+    <motion.div className="qchip" {...fade(0)}>🔎 {s.q}</motion.div>
+    <motion.div className="arrowdown" {...fade(t0 - 0.2)}>cut into word pieces (tokens) ↓</motion.div>
+    <div className="toks">{toks.map((t, k) => <motion.span key={k} className="tk" initial={{ opacity: 0, y: -14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.3, delay: RM ? 0 : t0 + k * 0.18 }}>{t}</motion.span>)}</div>
+    <motion.div className="arrowdown" {...fade(t1 - 0.3)}>↓</motion.div>
+    <motion.div className="aibox mm" {...fade(t1)}>Meaning model<small>the same one that read every shop piece</small></motion.div>
+    <motion.div className="arrowdown" {...fade(t2 - 0.3)}>↓ 384 values out</motion.div>
+    <div className="qvals">
+      <div className="qcol">{Array.from(v.slice(0, 8), (x, j) => <motion.div key={j} className="cell" style={{ background: cellBg(x, mx * 0.35) }} initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.3, delay: RM ? 0 : t2 + j * 0.08 }}>{x.toFixed(2)}</motion.div>)}<div className="cmore">first 8 of 384</div></div>
+      <div className="grid384">{Array.from(v, (x, j) => <motion.i key={j} style={{ background: cellBg(x, mx) }} initial={{ opacity: 0, scale: 0 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.2, delay: RM ? 0 : t2 + 0.7 + (j % 24) * 0.02 + Math.floor(j / 24) * 0.05 }} title={`value ${j + 1}: ${x.toFixed(3)}`} />)}<div className="cmore">all 384 values</div></div>
+    </div>
+    <motion.p className="lead" {...fade(RM ? 0 : t2 + 1.8)}>The question is now a list of <b>384 values</b>, in exactly the same format as every piece in the store. That's what makes them comparable: the next step puts them side by side.</motion.p>
+  </div>;
+}
+function Match({ run }) { // multiply and add, row by row, then the same idea drawn as arrows
+  const s = run.searches[0], best = s.res[0], low = s.res[Math.min(3, s.res.length - 1)];
+  const q = s.qvec, p = STORE.vecs[best.i], N = 8;
+  const [k, setK] = useState(RM ? N + 1 : 0); // how many rows are worked out so far
+  useEffect(() => { if (RM) return; if (k > N) return; const t = setTimeout(() => setK(k + 1), k === 0 ? 900 : 650); return () => clearTimeout(t); }, [k]);
+  let mx = 1e-6; for (let j = 0; j < N; j++) mx = Math.max(mx, Math.abs(q[j]), Math.abs(p[j]));
+  const partial = Array.from({ length: N }, (_, j) => q[j] * p[j]).slice(0, Math.min(k, N)).reduce((a, b) => a + b, 0);
+  const done = k > N, c = STORE.chunks[best.i];
+  // arrows: each piece drawn at the angle its score really gives (score = cosine of the angle)
+  const R = 120, cx = 150, cy = 150, arrows = s.res.slice(0, 6).map((r, j) => ({ ...r, a: Math.acos(Math.max(-1, Math.min(1, r.score))) * (j % 2 ? -1 : 1) }));
+  arrows.forEach(r => { r.x = cx + R * Math.cos(-Math.PI / 2 + r.a); r.y = cy + R * Math.sin(-Math.PI / 2 + r.a); r.ly = r.y + 4; });
+  for (const side of [arrows.filter(r => r.x > cx), arrows.filter(r => r.x <= cx)]) { // keep labels apart
+    side.sort((m, n) => m.ly - n.ly).forEach((r, j, arr) => { if (j && r.ly - arr[j - 1].ly < 16) r.ly = arr[j - 1].ly + 16; });
+  }
+  return <div className="match">
+    <div className="mtable">
+      <div className="mhead"><span>🔎 question</span><span>×</span><span><i className="pn" style={{ background: c.color }}>{best.i + 1}</i>piece</span><span>=</span><span>product</span></div>
+      {Array.from({ length: N }, (_, j) => <div key={j} className={'mrow2' + (j < k ? ' on' : '') + (j === k - 1 && !done ? ' now' : '')}>
+        <b style={{ background: cellBg(q[j], mx) }}>{q[j].toFixed(2)}</b><span>×</span><b style={{ background: cellBg(p[j], mx) }}>{p[j].toFixed(2)}</b><span>=</span><em>{j < k ? (q[j] * p[j]).toFixed(4) : ''}</em>
+      </div>)}
+      <div className="mrow2 more on"><span className="dots">… 376 more rows, done the same way</span></div>
+      <div className="msum"><span>Add them all up</span><b className={done ? 'fin' : ''}>{done ? best.score.toFixed(2) : partial.toFixed(4)}</b></div>
+      {done && <motion.p className="sub" {...fade(0)}>With piece {low.i + 1} ("{short(STORE.chunks[low.i].text, 4)}") the same sum gives only <b>{low.score.toFixed(2)}</b>.</motion.p>}
+    </div>
+    <div className="compass">
+      <svg viewBox="0 0 300 300">
+        <circle cx={cx} cy={cy} r={R} fill="none" stroke="#2b2f37" />
+        {arrows.map((r, j) => { const x = r.x, y = r.y, col = STORE.chunks[r.i].color;
+          return <motion.g key={j} initial={{ opacity: 0 }} animate={{ opacity: done ? 1 : 0.15 }} transition={{ duration: 0.5, delay: RM ? 0 : j * 0.12 }}>
+            <line x1={cx} y1={cy} x2={x} y2={y} stroke={col} strokeWidth={j ? 2 : 3.5} />
+            <circle cx={x} cy={y} r={j ? 4 : 6} fill={col} />
+            <text x={x + (x > cx ? 10 : -10)} y={r.ly} textAnchor={x > cx ? 'start' : 'end'} className="clab">{r.i + 1} · {r.score.toFixed(2)}</text>
+          </motion.g>; })}
+        <line x1={cx} y1={cy} x2={cx} y2={cy - R - 10} stroke="#fff" strokeWidth="3.5" />
+        <circle cx={cx} cy={cy - R - 10} r="6" fill="#fff" />
+        <text x={cx} y={cy - R - 22} textAnchor="middle" className="clab q">question</text>
+      </svg>
+      <p className="cvn">Each piece as an arrow. <b>Pointing the same way as the question = same meaning</b> (score near 1). The score is exactly how much two arrows point the same way, measured in 384 directions instead of 2.</p>
+    </div>
   </div>;
 }
 function Retrieve({ run }) {
@@ -186,6 +246,8 @@ function headline(step, run) {
     `The pages are cut into ${STORE.chunks.length} small pieces.`,
     'Embeddings: each piece becomes a list of learned values.',
     'Plan: the agent turns the question into a search.',
+    'The question becomes 384 values too, with the same meaning model.',
+    `Match: multiply the two lists and add them up. Piece ${best.i + 1} scores ${best.score.toFixed(2)}.`,
     kept ? `Retrieve: piece ${best.i + 1} is closest in meaning (${best.score.toFixed(2)}).` : 'Retrieve: nothing in the pages is close enough.',
     kept ? 'Augment: the found piece is added to the prompt.' : 'Augment: nothing to add.',
     kept ? 'Generate: the AI writes the answer from that piece.' : 'Generate: skipped, so the AI can\'t guess.',
@@ -198,12 +260,14 @@ const SAY = [
   'A search should return just the part that answers, not a whole page. So the pages are cut into pieces ("chunks"). Real systems cut every few hundred words.',
   'A small "meaning model" turns each piece into 384 values. Pieces that mean similar things get similar values, even with different words. They are saved in a vector store. This happens once, before any question.',
   'This is the "agentic" part: instead of searching blindly, the AI first decides what to search for. A question with two parts gets two searches.',
-  'The question gets its own 384 values from the same meaning model. Each piece is scored against it; the closest ones are kept. If nothing is close enough, the agent searches again with other words, and then stops.',
+  'The search text goes through the same meaning model that read the shop pages: word pieces in, 384 values out. The question and the pieces now speak the same "language of numbers".',
+  'To compare two lists of values, multiply them position by position and add everything up. Lists that point the same way give a high score (near 1), unrelated ones a score near 0. This is called cosine similarity.',
+  'Every piece in the store gets a score like this. The closest ones are kept, but only if they score high enough. If nothing is close enough, the agent searches again with other words, and then stops.',
   'The prompt now holds instructions, the found facts and the question. Only the best few pieces go in, because the AI can read only so much at once (its "context window").',
   'The AI writes one word at a time. Because the facts are right in front of it, it copies them instead of guessing.',
   'Before sending, plain rules check the answer: every number must be in the sources, every part of the question answered, and the answer close in meaning to a source. The source is shown so a person can check it.',
 ];
-const DUR = [7000, 6000, 6500, 7500, 6000, 9000, 7000, 0, 8000]; // the generate step's length depends on the answer
+const DUR = [7000, 6000, 6500, 7500, 6000, 8500, 10500, 8500, 7000, 0, 8000]; // the generate step's length depends on the answer
 
 const Icon = ({ d }) => <svg viewBox="0 0 24 24"><path fill="currentColor" d={d} /></svg>;
 
@@ -216,7 +280,7 @@ export default function RagApp() {
   useEffect(() => { Promise.all(EXAMPLES.map(e => finished(e.q))).then(rs => setRuns(Object.fromEntries(rs.map((r, i) => [EXAMPLES[i].q, r])))); }, []);
   const run = runs[ex.q];
   const answerKey = useMemo(() => { const k = run?.kept?.[0]; return k !== undefined ? STORE.chunks[k].text : null; }, [run]);
-  const dur = step === 7 ? (run?.kept?.length ? 2500 + run.final.text.split(/\s+/).length * 420 + 3500 : 5000) : DUR[step];
+  const dur = step === 9 ? (run?.kept?.length ? 2500 + run.final.text.split(/\s+/).length * 420 + 3500 : 5000) : DUR[step];
   useEffect(() => {
     if (!playing || !run) return;
     if (step >= LAST) { setPlaying(false); return; }
@@ -230,14 +294,14 @@ export default function RagApp() {
   const pick = i => { setExI(i); setStep(0); setPlaying(true); };
   const kv = (k, v) => <div className="kv" key={k}><span>{k}</span><b>{v}</b></div>;
   const best = run?.searches?.[0]?.res[0];
-  const loopOn = run?.retried && step >= 5;
+  const loopOn = run?.retried && step >= 7;
 
   let scene = null;
   if (run) scene = [<Problem ex={ex} run={run} />, <Docs key0={answerKey} />, <Chunks key0={answerKey} />,
     <><Columns items={[...new Set([...(run.kept || []), ...run.searches[0].res.slice(0, 5).map(r => r.i)])].slice(0, 5)} />
       <motion.p className="lead" {...fade(2.4)}>Each piece is now a list of <b>384 values</b> (8 shown). Nobody wrote them: the meaning model learned them from millions of sentences.</motion.p>
       <p className="sub">Blue = above zero, pink = below. Pieces about the same thing get similar patterns. Big systems use 1,000 to 3,000 values per piece.</p></>,
-    <Plan ex={ex} run={run} />, <Retrieve run={run} />, <Augment ex={ex} run={run} />, <Generate run={run} />, <Answer ex={ex} run={run} />][step];
+    <Plan ex={ex} run={run} />, <EmbedQ run={run} />, <Match run={run} />, <Retrieve run={run} />, <Augment ex={ex} run={run} />, <Generate run={run} />, <Answer ex={ex} run={run} />][step];
 
   return <div className="r2">
     <header className="r2top"><h1>How RAG answers from your own documents</h1><span className="r2ex">One example, start to finish: the help desk of {SHOP}, a made-up online shop</span></header>
@@ -250,9 +314,9 @@ export default function RagApp() {
             {(() => {
               const box = i => { const [t, s, tag] = STEPS[i]; return <div key={i} className="swrap"><i className="down" />
                 <button className={'sbox' + (step === i + 1 ? ' on' : step > i + 1 ? ' done' : '')} onClick={() => go(i + 1)}><b>{i + 1} {t}</b><small>{s}</small>{tag && <em>{tag}</em>}</button></div>; };
-              return <>{[0, 1, 2].map(box)}<div className={'loopgrp' + (loopOn ? ' on' : '')}>{[3, 4].map(box)}<span className="looplab">nothing found? search again</span></div>{[5, 6, 7].map(box)}</>;
+              return <>{[0, 1, 2].map(box)}<div className={'loopgrp' + (loopOn ? ' on' : '')}>{[3, 4, 5, 6].map(box)}<span className="looplab">nothing found? search again</span></div>{[7, 8, 9].map(box)}</>;
             })()}
-            <p className="snote">Steps 1–3 run once, before any question. Steps 4–8 run for every question.</p>
+            <p className="snote">Steps 1–3 run once, before any question. Steps 4–10 run for every question.</p>
           </nav>
           <div className="r2scene" key={exI + ':' + step}>{scene}</div>
         </div>
@@ -272,7 +336,7 @@ export default function RagApp() {
         <div className="seg3">{EXAMPLES.map((e, i) => <button key={i} aria-pressed={exI === i} onClick={() => pick(i)}>{e.label}</button>)}</div>
         <div className="stats2">
           {kv('Help pages', PAGES.length)}{kv('Pieces in the store', STORE.chunks.length)}{kv('Values per piece', 384)}
-          {kv('Best match', step >= 5 && best ? best.score.toFixed(2) : '–')}{kv('Pieces used in the prompt', step >= 6 && run ? run.kept.length : '–')}
+          {kv('Best match', step >= 6 && best ? best.score.toFixed(2) : '–')}{kv('Pieces used in the prompt', step >= 8 && run ? run.kept.length : '–')}
         </div>
         <div className="say2">{SAY[step]}</div>
       </aside>

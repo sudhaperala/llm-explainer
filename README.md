@@ -15,8 +15,8 @@ every token, the pick, and the full answer token by token.
 
 One example from start to finish: "Do you deliver to Australia?" asked to the help desk of a made-up shop (Brightcart).
 Asked alone, the AI says "Yes" (wrong). Then, step by step: the help pages, the pieces they are cut into, each piece's
-values (embeddings), the agent's search plan, the search (the question's values against every piece, with an arc to the
-closest), the prompt with the found piece, the answer (each word flies in from the page it came from, or from the AI),
+values (embeddings), the agent's search plan, the question turned into its own 384 values, the match (the two lists
+multiplied row by row and added up, plus arrows at the angle each score gives), the closest pieces kept, the prompt with the found piece, the answer (each word flies in from the page it came from, or from the AI),
 the checks, and "AI alone" next to "with RAG". Two more examples: return days, and student discounts (nothing found:
 the agent searches again, then hands over to a person).
 
