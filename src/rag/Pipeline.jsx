@@ -12,6 +12,7 @@ const B = {
   prompt: [610, 330, 150, 84, 'Prompt', 'facts + question'], llm: [805, 330, 110, 84, 'AI model', 'writes the answer'],
   answer: [690, 452, 310, 112, 'Answer', ''],
 };
+const corner = (k, i = 0) => { const [x, y, w] = B[k]; return [x + w - 18 - i * 16, y + 18]; };
 const mid = k => { const [x, y, w, h] = B[k]; return [x + w / 2, y + h / 2]; };
 const slot = (k, i, n, cols) => { // the i-th of n dots laid out in a box
   const [x, y, w, h] = B[k], rows = Math.ceil(n / cols), gx = Math.min(18, (w - 24) / cols), gy = Math.min(16, (h - 44) / Math.max(1, rows));
@@ -66,6 +67,14 @@ function steps(sc, run) {
 }
 
 const wrap = (t, n) => { const out = []; let line = ''; for (const w of t.split(' ')) { if ((line + ' ' + w).trim().length > n) { out.push(line.trim()); line = w; } else line += ' ' + w; } if (line.trim()) out.push(line.trim()); return out; };
+// A small label that travels with a dot: what that piece of data is right now.
+function Bubble({ text, at, tone }) {
+  const w = Math.min(360, 22 + text.length * 7.2), x = Math.max(6, Math.min(1004 - w, at[0] - w / 2)), y = at[1] + 10;
+  return <motion.g initial={false} animate={{ x, y, opacity: 1 }} transition={{ duration: RM ? 0 : 1.1, ease: 'easeInOut' }}>
+    <motion.rect height="26" rx="13" className={'bub ' + (tone || '')} initial={false} animate={{ width: w }} transition={{ duration: RM ? 0 : 0.5 }} />
+    <text x="12" y="17" className="bubt">{text}</text>
+  </motion.g>;
+}
 const Icon = ({ d }) => <svg viewBox="0 0 24 24"><path fill="currentColor" d={d} /></svg>;
 
 export default function Pipeline({ runs, store }) {
@@ -89,12 +98,18 @@ export default function Pipeline({ runs, store }) {
   const on = new Set(cur.on || []);
   const dotPos = (c, i) => {
     if (!cur.dots) return null;
-    if (cur.hot?.includes(i) && cur.pull) return slot(cur.pull, 1, 2, 2);
+    if (cur.hot?.includes(i) && cur.pull) return corner(cur.pull, 1);
     if (cur.dots === 'pages') { const pg = PAGES.findIndex(p => p.id === c.page), within = chunks.filter(x => x.page === c.page).indexOf(c); const [x, y, w] = B.pages; return [x + 26 + pg * ((w - 52) / 3), y + 44 + within * 11]; }
     return slot(cur.dots, i, chunks.length, cur.dots === 'store' ? 7 : 5);
   };
-  const qPos = cur.q ? (cur.q === 'answer' ? [B.answer[0] + B.answer[2] - 20, B.answer[1] + 20] : (cur.pull || cur.q === 'prompt') ? slot(cur.q, 0, 2, 2) : mid(cur.q).map((v, k) => v + (k ? 14 : 0))) : null;
+  const qPos = cur.q ? (cur.q === 'answer' ? [B.answer[0] + B.answer[2] - 20, B.answer[1] + 20] : corner(cur.q, 0)) : null;
   const edgeOn = (a, b) => on.has(a) && on.has(b);
+  const below = k => { const [x, y, w, h] = B[k]; return [x + w / 2, y + h]; };
+  const qv = run.searches[0].qvec, nums = `[${Array.from(qv.slice(0, 3), v => v.toFixed(2)).join(', ')}, …]  384 numbers`;
+  const qBub = !cur.q || ['prompt', 'llm', 'answer'].includes(cur.q) ? null
+    : { text: cur.q === 'q' ? `"${SCEN[sc].q}"` : nums, at: below(cur.q), tone: cur.q === 'q' ? '' : 'num' };
+  const hotPiece = kept.length ? chunks[kept[0]] : null;
+  const pBub = hotPiece && (cur.link === 'hit' || cur.pull === 'prompt') ? { text: `"${hotPiece.text.split('.')[0]}."`, at: cur.pull === 'prompt' ? below('prompt') : below('store'), tone: 'piece' } : null;
   const stats = [
     ['Pieces in the store', cur.dots === 'store' ? chunks.length : '–'],
     ['Values per piece', cur.dots === 'embed' || cur.dots === 'store' ? 384 : '–'],
@@ -126,7 +141,12 @@ export default function Pipeline({ runs, store }) {
             return <g key={k} className={'pbox' + (lit ? ' lit' : '') + (tone ? ' ' + tone : '') + (sc === 'none' && ['pages', 'chunk', 'embed', 'store', 'qembed', 'search', 'prompt'].includes(k) ? ' off' : '')}>
               <rect x={x} y={y} width={w} height={h} rx="10" />
               <text x={x + 14} y={y + 24} className="pt">{t}</text>
-              {!isAns && <text x={x + 14} y={y + 42} className="ps">{sub}</text>}
+              {(() => {
+                if (k === 'q' && cur.q) return wrap(`"${run.question || SCEN[sc].q}"`, 20).slice(0, 2).map((l, j) => <text key={j} x={x + 14} y={y + 46 + j * 17} className="pin">{l}</text>);
+                if (k === 'prompt' && cur.pull) { const f = chunks[kept[0]]?.text || ''; return <><text x={x + 14} y={y + 46} className="pin fact" style={{ fill: chunks[kept[0]]?.color }}>{'Fact: ' + f.slice(0, 13) + '…'}</text><text x={x + 14} y={y + 64} className="pin">{'Q: ' + SCEN[sc].q.slice(0, 16) + '…'}</text></>; }
+                if (k === 'llm' && cur.pull) return <text x={x + 14} y={y + 46} className="pin">reads both</text>;
+                return <text x={x + 14} y={y + 42} className="ps">{sub}</text>;
+              })()}
               {isAns && wrap(cur.answer.text, 44).slice(0, 3).map((l, j) => <text key={j} x={x + 14} y={y + 48 + j * 17} className="pa">{l}</text>)}
               {isAns && <text x={x + 14} y={y + 102} className={'ptag ' + tone}>{cur.answer.tag}</text>}
             </g>;
@@ -142,6 +162,8 @@ export default function Pipeline({ runs, store }) {
           {(() => { const p = qPos; return <motion.circle r="8" fill="#ffffff" stroke="#1ea7e8" strokeWidth="2.5" initial={false}
             animate={p ? { cx: p[0], cy: p[1], opacity: 1 } : { cx: mid('q')[0], cy: mid('q')[1] + 14, opacity: 0 }}
             transition={{ duration: RM ? 0 : 1.1, ease: 'easeInOut' }} />; })()}
+          {qBub && <Bubble key={'q' + sc} {...qBub} />}
+          {pBub && <Bubble key={'p' + sc} {...pBub} />}
         </svg>
         <div className="plegend"><span><i style={{ background: '#fff', border: '2px solid #1ea7e8' }} />the question</span>{PAGES.map(p => <span key={p.id}><i style={{ background: p.color }} />{p.title}</span>)}</div>
       </div>

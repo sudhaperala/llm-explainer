@@ -230,3 +230,11 @@
 .r2side .seg3.col button { flex: none; width: 100%; padding: 10px; }
 .pa { font-size: 13.5px; }
 @media (max-width: 900px) { .r2tabs { margin-left: 0; } }
+.pin { font-size: 12.5px; font-weight: 700; fill: #fff; }
+.pin.fact { font-weight: 800; }
+.bub { fill: #f3f4f6; stroke: #1ea7e8; stroke-width: 1.5; filter: drop-shadow(0 4px 10px rgba(0,0,0,.5)); }
+.bub.num { fill: #13284a; stroke: #8f7cf0; }
+.bub.piece { fill: #2a1a12; stroke: #ef6c35; }
+.bubt { font-size: 12.5px; font-weight: 700; fill: #111; font-family: Inter, 'Segoe UI', sans-serif; }
+.bub.num + .bubt { fill: #e6e2ff; font-family: ui-monospace, Consolas, monospace; }
+.bub.piece + .bubt { fill: #ffd9c7; }
