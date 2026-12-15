@@ -1,199 +1,282 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
-import { Background } from '../canvases.jsx';
-import { chunk, PRESETS, SHOP } from './docs.js';
-import { runAgent } from './agent.js';
-import { Flow, STAGE_STEP } from './graphics.jsx';
-import { DocsView, ChunkView, EmbedView, StoreView, PlanView, SearchView, AugmentView, GenerateView, AnswerView } from './views.jsx';
+// How RAG works, told with one example from start to finish (in the style of a step-by-step explainer:
+// steps on the left, one picture in the middle, the player on the right).
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { motion } from 'framer-motion';
+import { RM } from '../canvases.jsx';
+import { chunk, PAGES, SHOP } from './docs.js';
+import { runAgent, words as contentWords } from './agent.js';
 import REC from './recorded.json';
 import './rag.css';
 
-const STEPS = [
-  ['Documents', "the shop's own help pages"], ['Chunking', 'cut into small pieces'], ['Embeddings', 'each piece becomes 384 numbers'], ['Vector store', 'pieces placed by meaning'],
-  ['Plan', 'the agent decides what to search'], ['Search & grade', 'find pieces, keep the good ones'], ['Augment', 'add them to the prompt'], ['Generate', 'the model writes the answer'], ['Check & answer', 'verify, cite, compare'],
-];
-const CAPS = [
-  'RAG starts with your own documents: here, the help pages of a made-up online shop.',
-  'Chunking: the pages are cut into pieces, so a search can return just the part that answers.',
-  'Embeddings: a small model turns every piece into 384 numbers that capture its meaning.',
-  'Vector store: the pieces are stored by their numbers, so similar meanings sit close together.',
-  'Plan: the agent reads the question and decides what to search for.',
-  'Search and grade: find the closest pieces, then keep only the ones that really match.',
-  'Augment: the kept pieces are added to the prompt, right above the question.',
-  'Generate: the model writes the answer from those facts, word by word.',
-  'Check and answer: the agent checks the answer, cites its source, and compares with no RAG.',
-];
-const VIEWS = [DocsView, ChunkView, EmbedView, StoreView, PlanView, SearchView, AugmentView, GenerateView, AnswerView];
 const OPTS = { topK: 2, minScore: 0.5 }; // the settings the runs were recorded with
+const EXAMPLES = [
+  { label: 'Australia', q: 'Do you deliver to Australia?', truth: 'Brightcart does not ship to Australia.' },
+  { label: 'Return days', q: 'How many days do I have to return an item?', truth: 'Items can be returned within 30 days.' },
+  { label: 'Student discount', q: 'Do you give student discounts?', truth: 'The help pages say nothing about student discounts.' },
+];
+const STEPS = [
+  ['Documents', "the shop's help pages"], ['Chunks', 'pages cut into pieces'], ['Embeddings', 'a list of values per piece'],
+  ['Plan', 'the agent picks a search', 'AI'], ['Retrieve', 'closest meaning wins'], ['Augment', 'pieces go into the prompt'],
+  ['Generate', 'the answer, word by word', 'AI'], ['Check & answer', 'rules check, then send'],
+];
+const LAST = STEPS.length; // steps 0 (the problem) .. 8
 
-function say(step, run, index) {
-  switch (step) {
-    case 0: return 'A language model only knows what it read during training. Your shop rules, your policies and last week\'s changes are not in there. RAG (retrieval-augmented generation) looks them up at answer time instead.';
-    case 1: return `${index?.n ?? '…'} pieces. Cutting is plain code: by sentence, paragraph or page. The size is a trade-off between being precise and keeping enough context.`;
-    case 2: return 'The meaning model reads each piece and writes 384 numbers. Two pieces that mean similar things get similar numbers, even with different words. This runs once, when the documents are added or changed.';
-    case 3: return 'All the pieces and their numbers are saved together. That is the vector store. Now any question can be compared with every piece in a split second.';
-    case 4: return 'Agentic RAG lets the AI take decisions in a loop: plan the search, look at what came back, try again if needed, and stop when it can\'t help. Plain RAG always does one search and always answers.';
-    case 5: return run?.kept?.length === 0 ? 'Nothing reached the minimum match, even after a second try. The agent will not let the model guess.' : 'The search scores every piece against the question (0 to 1). A rule keeps the best few, and only if they score high enough. That rule is the agent\'s quality filter.';
-    case 6: return 'The prompt is now: instructions + the found facts + your question. The model has never seen these facts before; they are just in front of it for this one answer.';
-    case 7: return 'The model writes the answer word by word, copying from the facts. The coloured words came straight from a found piece.';
-    default: return run?.final?.by === 'rule' ? 'Knowing when to say "I don\'t know" is part of a good agent. A wrong answer about refunds or delivery costs more than a hand-over.' : 'Before sending, the agent checks that every number in the answer is in the sources, that every part of the question is answered, and that the answer is close in meaning to them. The source is shown, so a person can check it.';
-  }
+// The store and a finished run, rebuilt from the recording (same agent code, the models' real outputs).
+const STORE = (() => { const chunks = chunk('paragraph', false); return { key: 'paragraph', chunks, vecs: REC.indexes.paragraph.vecs.map(v => Float32Array.from(v)), toks: REC.indexes.paragraph.toks }; })();
+async function finished(q) {
+  const calls = [...REC.runs[q]];
+  let st = { trace: [], reached: [], plan: { raw: '' }, searches: [] };
+  const api = {
+    gen: async () => { const c = calls.shift(); return { text: c.text, ms: c.ms, promptLen: c.promptLen, outLen: c.outLen }; },
+    embed: async () => { const c = calls.shift(); return { vecs: c.vecs.map(v => Float32Array.from(v)), toks: c.toks }; },
+  };
+  await runAgent({ question: q, store: STORE, opts: OPTS, api, set: f => { st = f(st); }, alive: () => true });
+  return st;
 }
 
-// The vector store for a piece size: the recorded numbers for every piece.
-const indexes = {};
-function getIndex(size, updated) {
-  const key = size + (updated ? '+upd' : '');
-  if (!indexes[key]) {
-    const chunks = chunk(size, updated), r = REC.indexes[key];
-    indexes[key] = { key, chunks, vecs: r.vecs.map(v => Float32Array.from(v)), toks: r.toks, n: chunks.length, status: 'ready' };
-  }
-  return indexes[key];
+// Where each answer word comes from: part of a phrase copied from a used piece (2+ words in a row), a key word or number
+// that is in a piece, or otherwise the AI's own word. Returns the piece index per word, or -1.
+const norm = w => w.toLowerCase().replace(/[^a-z0-9.$]/g, '').replace(/\.$/, '');
+function sources(ws, facts) {
+  const ft = facts.map(f => f.split(/\s+/).map(norm)), a = ws.map(norm);
+  const inRun = (k, j) => { const t = ft[k]; for (let x = 0; x + 1 < t.length; x++) if (t[x] === a[j] && t[x + 1] === a[j + 1]) return true; return false; };
+  return a.map((w, j) => {
+    if (!w) return -1;
+    for (let k = 0; k < ft.length; k++) if ((j + 1 < a.length && inRun(k, j)) || (j > 0 && inRun(k, j - 1))) return k;
+    if (/\d/.test(w)) { const n = w.replace(/[^0-9.]/g, ''); return facts.findIndex(f => (f.match(/\d+(?:\.\d+)?/g) || []).includes(n)); }
+    const cw = contentWords(w); return cw.length ? facts.findIndex(f => contentWords(f).includes(cw[0])) : -1;
+  });
 }
-const wait = ms => new Promise(r => setTimeout(r, ms));
+const short = (t, n = 4) => t.split(' ').slice(0, n).join(' ') + '…';
+const cellBg = (v, mx) => { const a = Math.min(1, 0.18 + 0.82 * Math.abs(v) / mx); return v >= 0 ? `rgba(30,167,232,${a})` : `rgba(217,71,156,${a})`; };
+const fade = (i = 0) => ({ initial: { opacity: 0, y: 10 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.4, delay: RM ? 0 : i } });
+
+// ---------- the scenes ----------
+function Problem({ ex, run }) {
+  return <div className="scene0">
+    <motion.div className="qchip big" {...fade(0)}>💬 {ex.q}</motion.div>
+    <motion.div className="arrowdown" {...fade(0.5)}>asked to the AI alone, with no documents ↓</motion.div>
+    <motion.div className="aibox" {...fade(0.9)}>AI model</motion.div>
+    <motion.div className="arrowdown" {...fade(1.4)}>↓</motion.div>
+    <motion.div className="achip bad" {...fade(1.8)}>{run.plain.text}</motion.div>
+    <motion.p className="lead" {...fade(2.4)}><b>{ex.label === 'Student discount' ? 'A guess.' : 'Wrong.'}</b> {ex.truth} The AI has never read this shop's rules, so it writes what sounds likely.</motion.p>
+    <motion.p className="sub" {...fade(2.8)}>RAG fixes this by looking the answer up first. Step through to see how.</motion.p>
+  </div>;
+}
+function Docs({ key0 }) {
+  return <div className="docs">{PAGES.map((p, i) => <motion.div key={p.id} className="doc" style={{ '--c': p.color }} {...fade(i * 0.25)}>
+    <b>{p.icon} {p.title}</b>
+    {p.paras.map((t, k) => { const txt = t.replace('{DAYS}', '30'); return <p key={k} className={key0 === txt ? 'hit' : ''}>{txt}</p>; })}
+  </motion.div>)}</div>;
+}
+function Chunks({ key0 }) {
+  return <div className="pieces">{STORE.chunks.map((c, i) => <motion.div key={i} className={'piece' + (c.text === key0 ? ' hit' : '')} style={{ '--c': c.color }}
+    initial={{ opacity: 0, scale: 0.6 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.35, delay: RM ? 0 : i * 0.12 }}>
+    <span className="pn">{i + 1}</span>{c.text}</motion.div>)}</div>;
+}
+function Columns({ items, qcol, scores, kept, showScores }) { // each piece as a column of its first 8 values, like word embeddings
+  let mx = 1e-6; [...items.map(i => STORE.vecs[i]), ...(qcol ? [qcol.vec] : [])].forEach(v => { for (let j = 0; j < 8; j++) mx = Math.max(mx, Math.abs(v[j])); });
+  const col = (label, vec, cls, color, k) => <div className={'col ' + cls} style={{ '--c': color }}>
+    <div className="chead">{label}</div>
+    {Array.from(vec.slice(0, 8), (v, j) => <motion.div key={j} className="cell" style={{ background: cellBg(v, mx) }} initial={{ opacity: 0, scale: 0.4 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.3, delay: RM ? 0 : k * 0.25 + j * 0.05 }}>{v.toFixed(2)}</motion.div>)}
+    <div className="cmore">+ 376 more</div>
+  </div>;
+  return <div className="cols">
+    {qcol && <div className="colwrap">{col(<>🔎 {short(qcol.q, 3)}</>, qcol.vec, 'qc', '#ffffff', 0)}{showScores && <div className="score q">question</div>}</div>}
+    {items.map((i, k) => <div key={i} className="colwrap">
+      {col(<><span className="pn" style={{ background: STORE.chunks[i].color }}>{i + 1}</span>{short(STORE.chunks[i].text, 3)}</>, STORE.vecs[i], kept?.includes(i) ? 'kept' : '', STORE.chunks[i].color, k + (qcol ? 1 : 0))}
+      {showScores && <motion.div className={'score' + (kept?.includes(i) ? ' kept' : '')} {...fade(RM ? 0 : 1.6 + k * 0.15)}>{scores[i].toFixed(2)}<small>{kept?.includes(i) ? 'kept ✓' : 'match'}</small></motion.div>}
+    </div>)}
+  </div>;
+}
+function Plan({ ex, run }) {
+  return <div className="flowrow">
+    <motion.div className="qchip" {...fade(0)}>💬 {ex.q}</motion.div>
+    <motion.div className="arrowr" {...fade(0.5)}>→</motion.div>
+    <motion.div className="aibox small" {...fade(0.8)}>AI plans<small>what to search for</small></motion.div>
+    <motion.div className="arrowr" {...fade(1.2)}>→</motion.div>
+    <div className="qstack">{run.plan.queries.map((q, i) => <motion.div key={i} className="schip" {...fade(1.5 + i * 0.4)}>🔎 {q}</motion.div>)}</div>
+  </div>;
+}
+function Retrieve({ run }) {
+  const box = useRef(), [arcs, setArcs] = useState([]);
+  const first = run.searches[0], again = run.searches.find(s => s.round > 1);
+  const show = first.res.slice(0, 5).map(r => r.i), scores = Object.fromEntries(first.res.map(r => [r.i, r.score]));
+  const kept = run.kept || [];
+  useLayoutEffect(() => { // arcs from the question's column to each piece: thicker = closer in meaning
+    const el = box.current; if (!el) return;
+    const measure = () => {
+      const b = el.getBoundingClientRect(), heads = [...el.querySelectorAll('.chead')]; if (heads.length < 2) return;
+      const q = heads[0].getBoundingClientRect(), mx = Math.max(...show.map(i => scores[i]));
+      setArcs(heads.slice(1).map((h, k) => {
+        const r = h.getBoundingClientRect(), x1 = q.left + q.width / 2 - b.left, x2 = r.left + r.width / 2 - b.left, y = q.top - b.top - 2, s = scores[show[k]], up = 34 + k * 9;
+        return { d: `M${x1},${y} C${x1},${y - up} ${x2},${y - up} ${x2},${y}`, w: Math.max(1.2, 11 * Math.pow(Math.max(0, s) / mx, 3)), keep: kept.includes(show[k]) };
+      }));
+    };
+    measure(); addEventListener('resize', measure); return () => removeEventListener('resize', measure);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [run]);
+  const word = first.q.match(/\b[A-Z][a-z]{3,}\b(?=\?|$)/)?.[0];
+  return <div className="retr" ref={box}>
+    <svg className="arcs">{arcs.map((a, k) => <motion.path key={k} d={a.d} fill="none" stroke={a.keep ? '#2ec27e' : '#4b5160'} strokeWidth={a.w} strokeLinecap="round" initial={{ pathLength: 0 }} animate={{ pathLength: 1 }} transition={{ duration: RM ? 0 : 0.9, delay: RM ? 0 : 1 + k * 0.15 }} />)}</svg>
+    <Columns items={show} qcol={{ q: first.q, vec: first.qvec }} scores={scores} kept={kept} showScores />
+    <motion.p className="lead" {...fade(2.4)}>{kept.length
+      ? <>The question gets its own values. Each piece is scored against it: multiply the two lists number by number and add up all 384. <b>Higher = closer in meaning.</b> Pieces scoring at least {OPTS.minScore.toFixed(2)} are kept.{word && !STORE.chunks[first.res[0].i].text.includes(word) && <> The best piece doesn't even contain "{word}": the search goes by meaning, not keywords.</>}</>
+      : <>The question gets its own values, and each piece is scored against it. <b>No piece reaches {OPTS.minScore.toFixed(2)}</b>: nothing in the pages is about this.</>}</motion.p>
+    {again && <motion.div className="retry" {...fade(3.2)}>↻ The agent tries again with other words: <b>"{again.q}"</b>, best match {again.res[0].score.toFixed(2)}. {again.kept.length ? 'Found it.' : 'Still nothing, so it stops instead of guessing.'}</motion.div>}
+  </div>;
+}
+function Augment({ ex, run }) {
+  if (!run.kept?.length) return <div className="flowrow col1"><motion.div className="handover" {...fade(0)}>Nothing was found, so there is nothing to add.<br /><b>The agent stops here and hands the question to a person.</b></motion.div></div>;
+  return <div className="prompt">
+    <motion.div className="pline sys" {...fade(0)}><small>Instructions</small>You are {SHOP}'s help desk. Answer only from the facts.</motion.div>
+    {run.kept.map((i, k) => <motion.div key={i} className="pline fact" style={{ '--c': STORE.chunks[i].color }} initial={{ opacity: 0, x: -120 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.7, delay: RM ? 0 : 0.6 + k * 0.5, type: 'spring', stiffness: 120, damping: 16 }}>
+      <small>Fact from "{STORE.chunks[i].title}"</small>{STORE.chunks[i].text}</motion.div>)}
+    <motion.div className="pline q" {...fade(0.9 + run.kept.length * 0.5)}><small>Question</small>{ex.q}</motion.div>
+    <motion.p className="lead" {...fade(1.6 + run.kept.length * 0.5)}>That's all "augment" means: the found pieces are <b>pasted above the question</b>. The AI reads them like notes, for this one answer only. It learns nothing.</motion.p>
+  </div>;
+}
+function FlyWord({ text, from, color, delay, label }) { // flies from where the word came from into the answer
+  const ref = useRef();
+  useLayoutEffect(() => {
+    const el = ref.current, s = from(); if (!el || !s || RM || !el.animate) return;
+    const a = el.getBoundingClientRect(), b = s.getBoundingClientRect();
+    const dx = b.left + b.width / 2 - (a.left + a.width / 2), dy = b.top + b.height / 2 - (a.top + a.height / 2);
+    el.animate([{ transform: `translate(${dx}px,${dy}px) scale(.6)`, opacity: 0 }, { transform: `translate(${dx}px,${dy}px) scale(.7)`, opacity: 1, offset: 0.12 }, { transform: 'none', opacity: 1 }], { duration: 950, delay, easing: 'cubic-bezier(.25,.8,.25,1)', fill: 'backwards' });
+    s.animate([{ boxShadow: `0 0 0 2px ${color}` }, { boxShadow: `0 0 0 2px ${color}`, offset: 0.6 }, { boxShadow: '0 0 0 0 transparent' }], { duration: 700, delay });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return <span ref={ref} className="wchip" style={{ '--c': color }}>{text}<small>{label}</small></span>;
+}
+function Generate({ run }) {
+  const refs = useRef([]), ai = useRef();
+  if (!run.kept?.length) return <div className="flowrow col1"><motion.div className="handover" {...fade(0)}>The AI is not asked to write anything: with no facts, it could only guess.</motion.div></div>;
+  const facts = run.kept.map(i => STORE.chunks[i].text), ws = run.final.text.split(/\s+/).filter(Boolean);
+  const src = sources(ws, facts);
+  return <div className="gen">
+    <div className="srcrow">
+      {run.kept.map((i, k) => <div key={i} ref={el => { refs.current[k] = el; }} className="src" style={{ '--c': STORE.chunks[i].color }}><small>{STORE.chunks[i].title}</small>{STORE.chunks[i].text}</div>)}
+      <div ref={ai} className="src ai"><small>AI model</small>adds its own small words to make a sentence</div>
+    </div>
+    <div className="answerrow">{ws.map((w, k) => {
+      const s = src[k], color = s >= 0 ? STORE.chunks[run.kept[s]].color : '#8b93a1';
+      return <FlyWord key={k} text={w} from={() => (s >= 0 ? refs.current[s] : ai.current)} color={color} delay={RM ? 0 : 500 + k * 420} label={s >= 0 ? 'from the page' : "AI's own"} />;
+    })}</div>
+    <motion.p className="lead" {...fade(RM ? 0 : 1 + ws.length * 0.42)}>Each word flew in from where it came from. <b>Coloured</b> words come from the shop's page; <b>grey</b> ones are the AI's own wording. The AI still writes word by word, like on the <a href="#/">LLM tab</a>; RAG just put the right facts in front of it.</motion.p>
+  </div>;
+}
+function Answer({ ex, run }) {
+  const f = run.final, src = f.by === 'ai' ? STORE.chunks[f.cite] : null;
+  return <div className="final">
+    {run.verify && f.by === 'ai' && <div className="checks">{run.verify.checks.map((c, i) => <motion.div key={i} className={'check' + (c.ok ? ' ok' : ' bad')} {...fade(i * 0.35)}><span>{c.ok ? '✓' : '✗'}</span>{c.name}</motion.div>)}</div>}
+    <div className="compare">
+      <motion.div className="sidebox bad" {...fade(1.4)}><small>AI alone</small>{run.plain.text}<em>{ex.label === 'Student discount' ? 'a guess' : '✗ wrong'}</em></motion.div>
+      <motion.div className="sidebox good" {...fade(1.9)}><small>With RAG</small>{f.text}<em>{f.by === 'rule' ? '✓ honest: hands over to a person' : `✓ source: ${src.title}`}</em></motion.div>
+    </div>
+    <motion.p className="lead" {...fade(2.4)}>Same AI, same question. The only difference: RAG <b>found the right piece</b> of the shop's pages and put it in front of the AI{f.by === 'rule' ? ', and when there was none, it said so' : ''}.</motion.p>
+  </div>;
+}
+
+// ---------- headlines and side text per step ----------
+function headline(step, run) {
+  const kept = run.kept?.length, best = run.searches[0].res[0];
+  return [
+    'Ask an AI about one shop, and it has to guess.',
+    `The answer is in ${SHOP}'s own help pages.`,
+    `The pages are cut into ${STORE.chunks.length} small pieces.`,
+    'Embeddings: each piece becomes a list of learned values.',
+    'Plan: the agent turns the question into a search.',
+    kept ? `Retrieve: piece ${best.i + 1} is closest in meaning (${best.score.toFixed(2)}).` : 'Retrieve: nothing in the pages is close enough.',
+    kept ? 'Augment: the found piece is added to the prompt.' : 'Augment: nothing to add.',
+    kept ? 'Generate: the AI writes the answer from that piece.' : 'Generate: skipped, so the AI can\'t guess.',
+    run.final.by === 'rule' ? 'Answer: "I don\'t know", handed to a person.' : 'Check, then answer, with its source.',
+  ][step];
+}
+const SAY = [
+  'A language model only knows what it read in training. A shop\'s rules, prices and last week\'s changes are not in there. RAG (retrieval-augmented generation) looks them up at answer time.',
+  'These four pages are the knowledge base. In a real company it could be thousands of documents, policies or tickets.',
+  'A search should return just the part that answers, not a whole page. So the pages are cut into pieces ("chunks"). Real systems cut every few hundred words.',
+  'A small "meaning model" turns each piece into 384 values. Pieces that mean similar things get similar values, even with different words. They are saved in a vector store. This happens once, before any question.',
+  'This is the "agentic" part: instead of searching blindly, the AI first decides what to search for. A question with two parts gets two searches.',
+  'The question gets its own 384 values from the same meaning model. Each piece is scored against it; the closest ones are kept. If nothing is close enough, the agent searches again with other words, and then stops.',
+  'The prompt now holds instructions, the found facts and the question. Only the best few pieces go in, because the AI can read only so much at once (its "context window").',
+  'The AI writes one word at a time. Because the facts are right in front of it, it copies them instead of guessing.',
+  'Before sending, plain rules check the answer: every number must be in the sources, every part of the question answered, and the answer close in meaning to a source. The source is shown so a person can check it.',
+];
+const DUR = [7000, 6000, 6500, 7500, 6000, 9000, 7000, 0, 8000]; // the generate step's length depends on the answer
 
 const Icon = ({ d }) => <svg viewBox="0 0 24 24"><path fill="currentColor" d={d} /></svg>;
 
 export default function RagApp() {
-  const runSeq = useRef(0);
-  const [opts, setOpts] = useState({ size: 'paragraph', updated: false });
-  const [run, setRun] = useState(null);
-  const [step, setStepRaw] = useState(0);
-  const [follow, setFollow] = useState(false);
+  const [exI, setExI] = useState(0), ex = EXAMPLES[exI];
+  const [runs, setRuns] = useState({});
+  const [step, setStep] = useState(0);
+  const [playing, setPlaying] = useState(true);
   const [speed, setSpeed] = useState(1);
-  const [movie, setMovie] = useState(false); // playing everything on its own, like a film
-  const [card, setCard] = useState(null); // the title card shown at each new scene
-  const shownAt = useRef(0);
-  const speedRef = useRef(speed); speedRef.current = speed;
-  const index = getIndex(opts.size, opts.updated);
-
-  // Replay one recorded run: the real agent code runs again, and each model call returns what the model really said, at a watchable pace.
-  const ask = useCallback((question, updated) => {
-    const id = ++runSeq.current, store = getIndex('paragraph', updated), calls = [...REC.runs[question + (updated ? '|upd' : '')]];
-    const alive = () => runSeq.current === id, pace = ms => wait(ms / speedRef.current);
-    setRun({ id, question, store, storeKey: store.key, opts: OPTS, stage: 'question', reached: ['question'], trace: [], plan: { raw: '' }, searches: [], retried: false, regen: false });
-    const set = f => setRun(r => (r && r.id === id ? f(r) : r));
-    const api = {
-      gen: async (_messages, _maxNew, onText) => {
-        const c = calls.shift(); let text = '';
-        await pace(500);
-        for (const b of c.bits) { if (!alive()) break; text += b; onText?.(text); await pace(70); }
-        return { text: c.text, ms: c.ms, promptLen: c.promptLen, outLen: c.outLen };
-      },
-      beat: () => pace(4200),
-      embed: async () => { const c = calls.shift(); await pace(700); return { vecs: c.vecs.map(v => Float32Array.from(v)), toks: c.toks }; },
-    };
-    runAgent({ question, store, opts: OPTS, api, set, alive })
-      .catch(err => { if (err.message !== 'stale') set(r => ({ ...r, error: err.message, done: true })); });
-  }, []);
-
-  const qRef = useRef(PRESETS[0]);
-  const play = useCallback(q => { // the movie: indexing scenes first, then the agent answers
-    if (q) qRef.current = q;
-    runSeq.current++; setRun(null); setFollow(false); setStepRaw(0); setMovie(true);
-  }, []);
-  const started = useRef(false);
-  useEffect(() => { if (!started.current) { started.current = true; play(PRESETS[0]); } }, [play]);
-  useEffect(() => { // indexing scenes advance on a timer; at the end of step 3 the agent starts and the film follows it
-    if (!movie || run) return;
-    const t = setTimeout(() => { if (step < 3) setStepRaw(step + 1); else { setFollow(true); ask(qRef.current, optsRef.current.updated); } }, [6500, 6500, 8000, 7500][step] / speed);
-    return () => clearTimeout(t);
-  }, [movie, step, run, speed, ask]);
-  useEffect(() => { if (movie && run?.done) { const t = setTimeout(() => setMovie(false), 500); return () => clearTimeout(t); } }, [movie, run?.done]);
-  useEffect(() => { // title card at each new scene of the movie
-    if (!movie) return;
-    setCard(step); const t = setTimeout(() => setCard(null), 1600 / Math.max(1, speed)); return () => clearTimeout(t);
-  }, [movie, step, speed]);
-
-  // follow the agent: the open step moves along with it
-  useEffect(() => { // one scene at a time, each on screen long enough to watch
-    if (!follow || !run?.stage) return;
-    const target = STAGE_STEP[run.stage]; if (step === target) return;
-    const left = step < 4 || step > target ? 0 : 5500 / speed - (performance.now() - shownAt.current); // time since this scene began
-    const t = setTimeout(() => setStepRaw(s => (s < target ? Math.max(s + 1, 4) : target)), Math.max(0, left));
-    return () => clearTimeout(t);
-  }, [follow, run?.stage, step, speed]);
-  useEffect(() => { shownAt.current = performance.now(); }, [step]);
-  const setStep = useCallback(i => { setStepRaw(Math.max(0, Math.min(8, i))); setFollow(false); setMovie(false); }, []);
-  const askNow = text => { qRef.current = text; setMovie(false); setFollow(true); ask(text, opts.updated); };
-  const optsRef = useRef(opts); optsRef.current = opts;
-
+  useEffect(() => { Promise.all(EXAMPLES.map(e => finished(e.q))).then(rs => setRuns(Object.fromEntries(rs.map((r, i) => [EXAMPLES[i].q, r])))); }, []);
+  const run = runs[ex.q];
+  const answerKey = useMemo(() => { const k = run?.kept?.[0]; return k !== undefined ? STORE.chunks[k].text : null; }, [run]);
+  const dur = step === 7 ? (run?.kept?.length ? 2500 + run.final.text.split(/\s+/).length * 420 + 3500 : 5000) : DUR[step];
   useEffect(() => {
-    const k = e => { if (e.key === 'ArrowRight') setStep(step + 1); else if (e.key === 'ArrowLeft') setStep(step - 1); };
+    if (!playing || !run) return;
+    if (step >= LAST) { setPlaying(false); return; }
+    const t = setTimeout(() => setStep(s => s + 1), dur / speed); return () => clearTimeout(t);
+  }, [playing, step, speed, run, dur]);
+  const go = useCallback(i => { setPlaying(false); setStep(Math.max(0, Math.min(LAST, i))); }, []);
+  useEffect(() => {
+    const k = e => { if (e.key === 'ArrowRight') go(step + 1); else if (e.key === 'ArrowLeft') go(step - 1); else if (e.key === ' ') { e.preventDefault(); setPlaying(p => !p); } };
     addEventListener('keydown', k); return () => removeEventListener('keydown', k);
-  }, [step, setStep]);
-
-  const setOpt = (k, v) => setOpts(o => ({ ...o, [k]: v }));
-  const changed = run && run.storeKey !== getIndex('paragraph', opts.updated).key;
-  const busy = run && !run.done;
-  const View = VIEWS[step];
+  }, [step, go]);
+  const pick = i => { setExI(i); setStep(0); setPlaying(true); };
   const kv = (k, v) => <div className="kv" key={k}><span>{k}</span><b>{v}</b></div>;
+  const best = run?.searches?.[0]?.res[0];
+  const loopOn = run?.retried && step >= 5;
 
-  return <>
-    <div className="glow-a" /><div className="glow-b" /><Background />
-    <header className="top">
-      <div className="brand"><h1>How <span className="g">agentic RAG</span> answers from your documents</h1><p>A short animated film of RAG: pick a question and watch the data move through every step.</p></div>
-      <div className="topright"><div className="pill ready" role="status"><span className="dot" /><span>Replaying real model runs · no download</span></div></div>
-    </header>
+  let scene = null;
+  if (run) scene = [<Problem ex={ex} run={run} />, <Docs key0={answerKey} />, <Chunks key0={answerKey} />,
+    <><Columns items={[...new Set([...(run.kept || []), ...run.searches[0].res.slice(0, 5).map(r => r.i)])].slice(0, 5)} />
+      <motion.p className="lead" {...fade(2.4)}>Each piece is now a list of <b>384 values</b> (8 shown). Nobody wrote them: the meaning model learned them from millions of sentences.</motion.p>
+      <p className="sub">Blue = above zero, pink = below. Pieces about the same thing get similar patterns. Big systems use 1,000 to 3,000 values per piece.</p></>,
+    <Plan ex={ex} run={run} />, <Retrieve run={run} />, <Augment ex={ex} run={run} />, <Generate run={run} />, <Answer ex={ex} run={run} />][step];
 
-    <section className="ask">
-      <div className="presets big"><span className="lbl">Pick a question for {SHOP}'s help desk</span>{PRESETS.map(p => <button key={p} className={'preset' + (run?.question === p ? ' on' : '')} onClick={() => { qRef.current = p; setMovie(true); setFollow(true); ask(p, opts.updated); }}>{p}</button>)}</div>
-    </section>
-
-    <main className="main rag">
-      <nav className="rail card" aria-label="Steps">
-        {STEPS.map(([t, s], i) => <div key={i} className="railitem">
-          {i === 0 && <p className="railhead">Indexing · once</p>}{i === 4 && <p className="railhead">Agent loop · each question</p>}
-          <button className={'stepbtn' + (i === step ? ' on' : '') + (i < 4 ? ' done' : run?.reached?.some(r => STAGE_STEP[r] === i) || (i === 8 && run?.final) ? ' done' : '')} onClick={() => setStep(i)}>
-            <span className="n">{i}</span><span><b>{t}</b><small>{s}</small></span></button></div>)}
-      </nav>
-
-      <section className="stage">
-        <div className="card flowcard"><Flow index={index} run={run} step={step} setStep={setStep} scene={movie && !run && step < 4 ? step : null} /></div>
-        <div><div className="counter">STEP {step} OF 8 · {step < 4 ? 'INDEXING' : 'AGENT LOOP'}</div><div className="caption" aria-live="polite">{CAPS[step]}</div></div>
-        <div className="view card">
-          <AnimatePresence>{card !== null && <motion.div key={'card' + card} className="scene" initial={{ opacity: 0, scale: 1.06 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.97 }} transition={{ duration: 0.45 }}>
-            <small>{card < 4 ? 'Indexing' : 'Agent loop'} · step {card} of 8</small><b>{STEPS[card][0]}</b><span>{STEPS[card][1]}</span></motion.div>}</AnimatePresence>
-          <AnimatePresence mode="wait">
-            <motion.div key={step + ':' + (step < 4 ? index.key : run?.id)} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.25 }}>
-              {step >= 4 && !run ? <p className="empty">Pick a question above.</p>
-                : <View index={index} run={run} opts={opts} setOpt={setOpt} cfg={REC.cfg} setStep={setStep} />}
-              {run?.error && step >= 4 && <p className="note" style={{ color: 'var(--pink)' }}>Something went wrong while replaying: {run.error}</p>}
-            </motion.div>
-          </AnimatePresence>
+  return <div className="r2">
+    <header className="r2top"><h1>How RAG answers from your own documents</h1><span className="r2ex">One example, start to finish: the help desk of {SHOP}, a made-up online shop</span></header>
+    <div className="r2main">
+      <section className="r2stage">
+        <div className="r2head"><h2>{run ? headline(step, run) : 'Loading…'}</h2><span className="r2count">{step} / {LAST}</span></div>
+        <div className="r2body">
+          <nav className="r2steps" aria-label="Steps">
+            <button className={'sbox q' + (step === 0 ? ' on' : '')} onClick={() => go(0)}><b>Question</b><small>"{ex.q}"</small></button>
+            {(() => {
+              const box = i => { const [t, s, tag] = STEPS[i]; return <div key={i} className="swrap"><i className="down" />
+                <button className={'sbox' + (step === i + 1 ? ' on' : step > i + 1 ? ' done' : '')} onClick={() => go(i + 1)}><b>{i + 1} {t}</b><small>{s}</small>{tag && <em>{tag}</em>}</button></div>; };
+              return <>{[0, 1, 2].map(box)}<div className={'loopgrp' + (loopOn ? ' on' : '')}>{[3, 4].map(box)}<span className="looplab">nothing found? search again</span></div>{[5, 6, 7].map(box)}</>;
+            })()}
+            <p className="snote">Steps 1–3 run once, before any question. Steps 4–8 run for every question.</p>
+          </nav>
+          <div className="r2scene" key={exI + ':' + step}>{scene}</div>
         </div>
       </section>
-
-      <aside className="side card">
-        <div className="transport">
-          <button className="ctl" disabled={step <= 0} onClick={() => setStep(step - 1)} title="Back (Left arrow)" aria-label="Back one step"><Icon d="M5 4h2.6v16H5zM20 4.6v14.8L9 12z" /></button>
-          <button className="ctl primary" onClick={() => (movie ? setMovie(false) : play(run?.question || qRef.current))} title="Play everything from the start, like a film">{movie ? '❚❚ Pause' : '▶ Play the movie'}</button>
-          <button className="ctl" disabled={step >= 8} onClick={() => setStep(step + 1)} title="Forward (Right arrow)" aria-label="Forward one step"><Icon d="M16.4 4H19v16h-2.6zM4 4.6v14.8L15 12z" /></button>
+      <aside className="r2side">
+        <div className="tp">
+          <button className="b" disabled={step <= 0} onClick={() => go(step - 1)} aria-label="Back"><Icon d="M5 4h2.6v16H5zM20 4.6v14.8L9 12z" /></button>
+          <button className="b main" onClick={() => { if (step >= LAST) setStep(0); setPlaying(p => !p); }}>{playing ? <><Icon d="M6 4h4v16H6zM14 4h4v16h-4z" /> Pause</> : <><Icon d="M7 4v16l13-8z" /> Play</>}</button>
+          <button className="b" disabled={step >= LAST} onClick={() => go(step + 1)} aria-label="Forward"><Icon d="M16.4 4H19v16h-2.6zM4 4.6v14.8L15 12z" /></button>
         </div>
-        <div className="transport-2">
-          <button className={'ctl' + (follow ? ' on' : '')} disabled={!run} onClick={() => setFollow(f => !f)} title="The open step moves along with the agent">{follow ? '● Following' : 'Follow agent'}</button>
-          <button className="ctl" disabled={!run} onClick={() => askNow(run.question)} title="Only the agent part again, for this question">↺ Agent again</button>
+        <div className="tp2">
+          <button className="b" onClick={() => { setStep(0); setPlaying(false); }}><Icon d="M12 5V2L7 6l5 4V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7z" /> Reset</button>
+          <button className="b" disabled={step >= LAST} onClick={() => go(LAST)}><Icon d="M4 5v14l8-7zM12 5v14l8-7z" /> Skip to end</button>
         </div>
-        <label className="slider">Speed <output>{speed}x</output><input type="range" min="0.5" max="3" step="0.5" value={speed} onChange={e => setSpeed(+e.target.value)} /></label>
-        <label className="check1"><input type="checkbox" checked={opts.updated} onChange={e => setOpt('updated', e.target.checked)} /> Return policy changed to 60 days</label>
-        {changed && <button className="ctl primary again" onClick={() => askNow(run.question)}>Ask again with the new policy</button>}
-        <div className="trace">
-          <p className="h">Agent log {busy && <span className="live">● running</span>}</p>
-          {run?.trace?.length ? <ol>{run.trace.map((t, i) => <li key={i} className={t.who}><span className="tt">{(t.t / 1000).toFixed(1)}s</span><span className={'who ' + t.who}>{t.who === 'ai' ? 'AI' : t.who === 'store' ? 'SEARCH' : 'RULE'}</span>{t.text}</li>)}</ol> : <p className="cvnote">Each decision the agent makes appears here.</p>}
+        <label className="spd">Speed <input type="range" min="0.5" max="2" step="0.25" value={speed} onChange={e => setSpeed(+e.target.value)} /><b>{speed.toFixed(1)}x</b></label>
+        <p className="lbl">Example question</p>
+        <div className="seg3">{EXAMPLES.map((e, i) => <button key={i} aria-pressed={exI === i} onClick={() => pick(i)}>{e.label}</button>)}</div>
+        <div className="stats2">
+          {kv('Help pages', PAGES.length)}{kv('Pieces in the store', STORE.chunks.length)}{kv('Values per piece', 384)}
+          {kv('Best match', step >= 5 && best ? best.score.toFixed(2) : '–')}{kv('Pieces used in the prompt', step >= 6 && run ? run.kept.length : '–')}
         </div>
-        <div className="stats">
-          {kv('Help pages', 4)}{kv('Pieces in the store', index.n)}{kv('Numbers per piece', 384)}
-          {kv('Meaning model', 'all-MiniLM-L6')}{kv('Chat model', 'Qwen3 0.6B')}
-          {run?.prompt?.len && kv('Prompt tokens', run.prompt.len)}
-        </div>
-        <div className="say"><p className="h">What is happening</p><p>{say(step, run, index)}</p></div>
+        <div className="say2">{SAY[step]}</div>
       </aside>
-    </main>
-
-    <footer>
-      This page replays real runs, recorded on {REC.recorded}: the same agent code ran with the meaning model <a href="https://huggingface.co/Xenova/all-MiniLM-L6-v2" target="_blank" rel="noopener">all-MiniLM-L6-v2</a> and the chat model <a href="https://huggingface.co/onnx-community/Qwen3-0.6B-ONNX" target="_blank" rel="noopener">Qwen3-0.6B</a> (both Apache 2.0), and every number and word shown is what they produced.
-      Nothing is downloaded and nothing is sent anywhere. {SHOP} and its help pages are made up for this demo. The chat model is about a thousand times smaller than the ones in ChatGPT or Claude, so it can still slip; the agent's checks are there to catch that.
-      To see a model run live in your browser, open the <a href="#/">LLM tab</a>.
-    </footer>
-  </>;
+    </div>
+    <footer className="r2foot">Real outputs, recorded on {REC.recorded}: the meaning model <a href="https://huggingface.co/Xenova/all-MiniLM-L6-v2" target="_blank" rel="noopener">all-MiniLM-L6-v2</a> and the chat model <a href="https://huggingface.co/onnx-community/Qwen3-0.6B-ONNX" target="_blank" rel="noopener">Qwen3-0.6B</a> ran this exact agent once; the page replays what they produced. {SHOP} is made up.</footer>
+  </div>;
 }
